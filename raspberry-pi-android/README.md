@@ -1,0 +1,47 @@
+# Whistle Pilot · 上位机控制器
+
+面向树莓派 3B 的独立 Android 应用，使用 Capacitor 8、HTML、CSS 和 JavaScript。包名为 `io.whistlebot.pilot`，可与直连 ESP32 的 Whistle Bot 同时安装。
+
+## 接上树莓派
+
+1. 树莓派断电后将兼容的 OV5647 摄像头接到 CSI 排线座。当前相机配置使用 OV5647 NoIR 调校文件。树莓派 USB-A 用数据线连接 ESP32 的 UART 下载口。
+2. 按[树莓派安装说明](../docs/installation.md)部署当前版本的 `raspberry-pi/` 并启动 `rover-camera` 服务。手机与树莓派加入同一受信局域网。
+3. 在 Whistle Pilot 输入树莓派的主机名或 IPv4 地址，例如 `raspberrypi.local`。默认端口为 8080。连接后可看相机预览、查看底盘状态，竖屏按住方向键驾驶，松手释放。相机不可用时会独立重试。应用进入后台会断开，回到前台后手动连接。
+
+## 数据如何流动
+
+| 链路 | 实现 |
+| --- | --- |
+| 摄像头 → 手机 | 树莓派的 `camera.py` 使用 Picamera2 打开 CSI 相机，App 顺序请求 `GET /frame.jpg?width=640` 获取 JPEG 预览。 |
+| 手机 → 树莓派 | App 通过 `/control` WebSocket 收取状态和时效票据，按住时发送 `down/hold`，松手发送 `up`。树莓派校验票据及控制权。 |
+| 树莓派 → ESP32 | `chassis.py` 自动识别 CP2102N，通过 USB 串口握手并向 ESP32 申请驾驶权。按住续期中断或连接关闭会释放控制。 |
+| 雷达 → 手机 | `lidar.py` 保存最近一次扇区测量。未来驱动在服务事件循环调用 `lidar.publish(front=…, right=…, rear=…, left=…)`，单位为毫米，缺测用 `None`。驱动线程可通过 `loop.call_soon_threadsafe` 调度回调。服务通过 `/control` 状态中的 `lidar` 字段发布；首次测量前为 `unavailable`，超过一秒为 `stale`。当前仅展示距离。 |
+
+手机端来源固定为 `http://whistle-pi.localhost`。树莓派只对上位机控制 WebSocket 增加这个来源，原网页继续使用同源连接。摄像头请求使用独立图像加载。现有网页的录像和任务功能仍从浏览器控制台进入。
+
+## 构建与验证
+
+开发环境与 esp32-android 相同，使用 Node.js 22+、JDK 21 和 Android SDK 36。在本目录运行：
+
+```sh
+npm ci
+npm run android:build
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+浏览器回归测试在模拟树莓派响应下运行：
+
+```sh
+npx playwright install chromium
+npm test
+```
+
+没有树莓派时，可以在开发机启动本地联调服务。它复用树莓派的 WebSocket 和相机 HTTP 处理代码，用测试图和内存底盘代替硬件。先在 Python 虚拟环境安装 `aiohttp`、`pyserial`，然后执行：
+
+```sh
+python test/demo.py --lidar
+```
+
+在开发机浏览器打开 `http://127.0.0.1:8080/`，输入 `127.0.0.1:8080` 即可试用。
+
+用 USB 连接 Android 手机并执行 `adb reverse tcp:8080 tcp:8080`，在 App 中输入 `127.0.0.1:8080`。测试图和四向距离均为模拟数据。省略 `--lidar` 可检查雷达未接入状态。结束后按 Ctrl+C 并执行 `adb reverse --remove tcp:8080`。

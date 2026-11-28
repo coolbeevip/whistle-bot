@@ -9,6 +9,7 @@ import unittest
 from html.parser import HTMLParser
 from unittest.mock import Mock, patch
 
+from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
 
 
@@ -53,3 +54,25 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(status["online"])
                     self.assertEqual(status["phase"], "idle")
                     self.assertIn("settings", status)
+                camera = service.camera
+                camera.frame.return_value = (b"camera-jpeg", 27)
+                frame = await client.get("/frame.jpg?width=640")
+                self.assertEqual(await frame.read(), b"camera-jpeg")
+                self.assertEqual(frame.headers["X-Frame"], "27")
+                camera.frame.assert_called_with(-1, 640)
+                with self.assertRaises(WSServerHandshakeError) as rejected:
+                    await client.ws_connect("/control", headers={"Origin": "http://other.invalid"})
+                self.assertEqual(rejected.exception.status, 403)
+                service.drive.online = True
+                async with client.ws_connect("/control", headers={"Origin": service.PILOT_ORIGIN}) as pilot:
+                    status = await pilot.receive_json(timeout=2)
+                    self.assertEqual(status["lidar"], {"status": "unavailable"})
+                    await pilot.send_json({"op":"down", "direction":"forward", "ticket":status["ticket"], "browser_ms":1})
+                    service.lidar.publish(front=520, right=None, rear=900, left=615)
+                    status = await pilot.receive_json(timeout=2)
+                    self.assertTrue(status["drive_busy"])
+                    self.assertEqual(service.drive.hold[1], "forward")
+                    self.assertEqual(status["lidar"]["sectors_mm"]["front"], 520)
+                    await pilot.send_json({"op":"up", "direction":"forward", "browser_ms":2})
+                    self.assertFalse((await pilot.receive_json(timeout=2))["drive_busy"])
+                    self.assertEqual(service.lidar.snapshot(time.monotonic() + 2), {"status": "stale"})

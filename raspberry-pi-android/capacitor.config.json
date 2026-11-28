@@ -1,0 +1,9 @@
+{
+  "appId": "io.whistlebot.pilot",
+  "appName": "Whistle Pilot",
+  "webDir": "www",
+  "server": {
+    "hostname": "whistle-pi.localhost",
+    "androidScheme": "http"
+  }
+}

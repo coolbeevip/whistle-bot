@@ -15,6 +15,7 @@ from aiohttp import web, WSMsgType
 from auto_drive import AutoDrive, OWNER, ask, configuration, save_config
 from recording import MIN_FREE, Recording, stamp
 from camera import Camera
+from lidar import Lidar
 from resolutions import SIZES
 from chassis import Chassis, DIRECTIONS
 from preferences import load_settings, update_setting
@@ -24,7 +25,9 @@ VIDEOS = Path(os.environ.get("ROVER_RECORDINGS", Path.home() / "Videos/whistle-r
 ID = re.compile(r"\d{8}T\d{6}Z-[a-f0-9]{8}")
 
 
+PILOT_ORIGIN = "http://whistle-pi.localhost"
 camera = Camera()
+lidar = Lidar()
 record = Recording(camera, VIDEOS)
 clients = {}
 keys = {}
@@ -117,7 +120,7 @@ async def toggle_recording(client, op, when, held, width):
 
 
 async def socket(request):
-    if request.headers.get("Origin") != "http://" + request.host:
+    if request.headers.get("Origin") not in ("http://" + request.host, PILOT_ORIGIN):
         raise web.HTTPForbidden()
     ws = web.WebSocketResponse(max_msg_size=2048, heartbeat=5)
     await ws.prepare(request)
@@ -128,6 +131,7 @@ async def socket(request):
         while True:
             now = time.monotonic()
             await ws.send_json({"ticket": now, "online": drive.online, "phase": record.phase,
+                                "lidar": lidar.snapshot(now),
                                 "precision_active": drive.hold == (client, "precision"),
                                 "auto": {"active": bool(auto.task), "status": auto.status, "step": auto.step,
                                          "instruction": auto.instruction, "configured": bool(auto.config)},

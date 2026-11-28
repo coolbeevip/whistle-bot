@@ -26,6 +26,7 @@ pio run -d esp32-s3
 | --- | --- |
 | [esp32-s3](esp32-s3/) | C++ 控制循环、标定、USB 与 WebSocket 协议 |
 | [esp32-android](esp32-android/) | 直连 ESP32 的 Android 应用，提供驾驶、标定和网络调试功能 |
+| [raspberry-pi-android](raspberry-pi-android/) | 上位机 Android 应用 Whistle Pilot，连接树莓派查看相机、驾驶和雷达状态 |
 | [raspberry-pi](raspberry-pi/) | 树莓派 HTTP/WebSocket 服务、摄像、录像、底盘串口桥及手机界面 |
 | [tools](tools/) | 开发机验证工具与驾驶日志分析 |
 | [docs](docs/) | 安装、使用、硬件基线和设计决策 |

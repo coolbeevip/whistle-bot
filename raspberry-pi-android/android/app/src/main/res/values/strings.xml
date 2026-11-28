@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Whistle Pilot</string>
+    <string name="title_activity_main">Whistle Pilot</string>
+    <string name="package_name">io.whistlebot.pilot</string>
+    <string name="custom_url_scheme">io.whistlebot.pilot</string>
+</resources>
