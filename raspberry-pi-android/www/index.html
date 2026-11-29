@@ -11,24 +11,26 @@
 <section id="livePage" hidden>
 <div id="driveCamera"></div>
 <div class="hud-top">
-  <button id="exitDrive" class="hud-button" aria-label="巡检首页">‹</button>
+  <button id="exitDrive" class="hud-button" aria-label="菜单">☰</button>
   <div class="hud-title"><small id="liveContext">手动遥控</small><h1 id="liveTitle">驾驶</h1></div>
   <button id="driveDevice" class="hud-button" aria-label="设备连接"><span>底盘</span> <strong id="chassis">离线</strong></button>
   <details id="radar"><summary>雷达 <span id="lidarState">未连接</span></summary><dl id="sectors" hidden></dl></details>
 </div>
 <p id="rotate" hidden>请横屏驾驶</p>
-<div id="pad" aria-label="驾驶方向">
-  <div class="steering"><button data-dir="left" aria-label="左转">←</button><button data-dir="right" aria-label="右转">→</button></div>
-  <div class="throttle"><button data-dir="forward" aria-label="前进">↑</button><button data-dir="reverse" aria-label="后退">↓</button></div>
-</div>
+<button id="connectCenter" class="primary">连接设备</button>
+<button id="claim" class="hud-button" hidden>驾驶</button>
+<button id="pad" aria-label="四向摇杆" hidden><span>↑</span><span>←</span><i></i><span>→</span><span>↓</span></button>
+<p id="frameWarning" role="status" hidden>画面中断</p>
 <button id="assessment" class="hud-button" hidden>检查结果</button>
 </section>
+<dialog id="menu"><div class="heading"><h2>菜单</h2><button class="close" aria-label="关闭">×</button></div><div class="menu-items"><button data-target="home">地图与巡检</button><button data-target="plans">计划</button><button data-target="reports">记录</button></div></dialog>
+<section id="plansPage" hidden><h1>计划</h1><p>暂无定时计划</p></section>
 <dialog id="checkSheet"><div class="heading"><h2>检查结果</h2><button class="close" aria-label="关闭">×</button></div>
 <label for="note">现场备注</label><input id="note" maxlength="300" placeholder="发现异常时请填写"><div class="pair"><button id="issue">记录异常</button><button id="normal" class="primary">确认正常</button></div></dialog>
 <section id="reportsPage" hidden><small>保存在此手机</small><h1>巡检记录</h1><div id="reports"></div></section>
-<nav><button data-page="home" aria-current="page">巡检首页</button><button data-page="live">手动驾驶</button><button data-page="reports">记录</button></nav>
+<nav><button data-page="home" aria-current="page">巡检首页</button><button data-page="live">现场</button><button data-page="reports">记录</button></nav>
 <dialog id="cameraSheet" aria-labelledby="previewTitle"><div class="heading"><h2 id="previewTitle">实时画面</h2><button class="close" aria-label="关闭">×</button></div><div id="largeCamera"></div></dialog>
-<dialog id="deviceSheet"><div class="heading"><h2>设备连接</h2><button class="close" aria-label="关闭">×</button></div><form id="setup"><label for="host">树莓派地址</label><input id="host" placeholder="raspberrypi.local:8080" autocapitalize="none" spellcheck="false" required><button class="primary">连接</button></form><button id="disconnect" hidden>断开连接</button><p id="connectStatus"></p></dialog>
+<dialog id="deviceSheet"><div class="heading"><h2>设备连接</h2><button class="close" aria-label="关闭">×</button></div><div id="saved"></div><button id="search">搜索局域网</button><div id="results"></div><form id="setup"><label for="host">树莓派地址</label><input id="host" placeholder="raspberrypi.local:8080" autocapitalize="none" spellcheck="false" required><button class="primary">连接</button></form><button id="disconnect" hidden>断开连接</button><p id="connectStatus"></p></dialog>
 <dialog id="routeSheet"><div class="heading"><h2>编辑巡检路线</h2><button class="close" aria-label="关闭">×</button></div><label for="rooms">按检查顺序填写，每行一个位置</label><textarea id="rooms" rows="5" maxlength="400"></textarea><p id="routeError"></p><button id="saveRoute" class="primary">保存路线</button></dialog>
 <dialog id="endSheet"><h2>结束本次巡检？</h2><p>已检查的位置会保存到报告，其余位置将标为未检查。</p><div class="pair"><button class="close">继续巡检</button><button id="confirmEnd">结束并保存</button></div></dialog>
 <dialog id="reportSheet"><div class="heading"><h2>巡检报告</h2><button class="close" aria-label="关闭">×</button></div><div id="reportBody"></div></dialog>

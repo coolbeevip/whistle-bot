@@ -8,7 +8,7 @@
 
 ```sh
 sudo apt update
-sudo apt install rpicam-apps python3-venv python3-picamera2 python3-av python3-simplejpeg python3-numpy python3-pil python3-serial ffmpeg
+sudo apt install avahi-daemon rpicam-apps python3-venv python3-picamera2 python3-av python3-simplejpeg python3-numpy python3-pil python3-serial ffmpeg
 rpicam-hello --list-cameras
 ```
 
@@ -21,6 +21,8 @@ mkdir -p ~/whistle-rover/camera-preview ~/.config/systemd/user
 cp -R raspberry-pi/. ~/whistle-rover/camera-preview/
 python3 -m venv --system-site-packages ~/whistle-rover/venv
 ~/whistle-rover/venv/bin/pip install -r ~/whistle-rover/camera-preview/requirements.txt
+sudo install -m 644 raspberry-pi/whistle-pilot.service /etc/avahi/services/whistle-pilot.service
+sudo systemctl enable --now avahi-daemon
 cp raspberry-pi/rover-camera.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now rover-camera

@@ -37,6 +37,9 @@ class Chassis:
         self.pending = {}
         self.buffer = bytearray()
         self.hold = None
+        self.operator = None
+        self.operator_ready = False
+        self.operator_deadline = 0
         self.deadline = 0
         self.last_state = 0
         self.settled = False
@@ -60,8 +63,28 @@ class Chassis:
         return dict(op="drive_low", left_dir=left, right_dir=right, ticks_s=ticks,
                     acceleration=acceleration)
 
+    def reserve(self, client):
+        if not self.online or not self.settled or self.operator or self.hold or self.lease:
+            return "底盘未就绪或已被占用"
+        self.operator = client
+        self.operator_ready = False
+        self.renew(client)
+        self.wake.set()
+        return ""
+
+    def renew(self, client):
+        if client == self.operator:
+            self.operator_deadline = time.monotonic() + .75
+
+    def leave(self, client):
+        if client == self.operator:
+            self.release(client)
+            self.operator = None
+            self.operator_ready = False
+            self.wake.set()
+
     def press(self, client, direction, settings):
-        if self.hold:
+        if self.hold or (self.operator and (client != self.operator or not self.operator_ready)):
             return "busy"
         if not self.online:
             return "offline"
@@ -77,7 +100,7 @@ class Chassis:
         if direction not in DIRECTIONS or type(amount) not in (int, float) or not (
                 (1 if turn else .001) <= amount <= (360 if turn else 3)):
             return "Invalid target"
-        if self.hold:
+        if self.hold or (self.operator and (client != self.operator or not self.operator_ready)):
             return "busy"
         if not self.online:
             return "offline"
@@ -187,16 +210,37 @@ class Chassis:
         self.max_ticks = int(hello.get("basic_ticks_max", 9000))
         self.last_state = time.monotonic()
         active = None
+        lease_operator = None
         while True:
             self.wake.clear()
             if self.hold and time.monotonic() >= self.deadline:
                 self.notify(self.hold, "hold_timeout")
                 self.hold = None
-            if self.lease and self.hold is not active:
+            if self.operator and (not self.online or time.monotonic() >= self.operator_deadline):
+                self.leave(self.operator)
+            if self.lease and (lease_operator != self.operator or
+                               (not lease_operator and self.hold is not active)):
                 await self.call("release")
                 self.lease = self.window = 0
-                active = None
-            if self.hold:
+                active = lease_operator = None
+            operator = self.operator
+            if operator and not self.lease:
+                reply = await self.call("claim")
+                if reply.get("ok"):
+                    self.lease, self.window = reply["lease"], reply["window"]
+                    lease_operator = operator
+                    self.operator_ready = self.operator == operator
+                else:
+                    self.notify((operator, "session"), reply.get("error", "底盘拒绝驾驶"))
+                    self.leave(operator)
+                continue
+            if operator and not self.hold:
+                reply = await self.call("drive_low", left_dir=0, right_dir=0)
+                if not reply.get("ok") and reply.get("error") != "STALE_WINDOW":
+                    self.leave(operator)
+                elif reply.get("error") == "STALE_WINDOW":
+                    self.window = reply.get("window", self.window)
+            elif self.hold:
                 target = self.hold
                 if not self.lease:
                     reply = await self.call("claim")
@@ -249,6 +293,8 @@ class Chassis:
                     self.port.close()
                 if self.hold:
                     self.notify(self.hold, "USB disconnected")
+                self.operator = None
+                self.operator_ready = False
                 self.port = self.hold = None
                 self.online = self.calibrated = False
                 self.buffer.clear()

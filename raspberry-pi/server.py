@@ -63,6 +63,21 @@ async def message(client, data, when):
     direction = data.get("direction")
     now = time.monotonic()
     fresh = 0 <= now - float(data.get("ticket", 0)) <= .35
+    if op == "pilot_claim":
+        clients[client]["notice"] = drive.reserve(client) if fresh and not auto.task else "无法取得驾驶权"
+        return
+    if op == "pilot_keep":
+        if fresh:
+            drive.renew(client)
+        return
+    if op == "pilot_leave":
+        lift(client, when, "exit")
+        drive.leave(client)
+        return
+    if op in ("auto_start", "down", "precision") and (
+            drive.operator and drive.operator != client or
+            clients[client].get("pilot") and not (drive.operator == client and drive.operator_ready)):
+        raise ValueError("请先取得驾驶权")
     if op == "auto_start":
         if not fresh:
             raise ValueError("Input expired")
@@ -125,7 +140,7 @@ async def socket(request):
     ws = web.WebSocketResponse(max_msg_size=2048, heartbeat=5)
     await ws.prepare(request)
     client = uuid.uuid4().hex[:12]
-    clients[client] = {"notice": ""}
+    clients[client] = {"notice": "", "pilot": request.headers.get("Origin") == PILOT_ORIGIN}
 
     async def send_status():
         while True:
@@ -136,7 +151,8 @@ async def socket(request):
                                 "precision_active": drive.hold == (client, "precision"),
                                 "auto": {"active": bool(auto.task), "status": auto.status, "step": auto.step,
                                          "instruction": auto.instruction, "configured": bool(auto.config)},
-                                "settled": drive.settled, "drive_busy": bool(drive.hold or auto.task),
+                                "settled": drive.settled, "drive_busy": bool(drive.operator or drive.hold or auto.task),
+                                "pilot_owner": drive.operator == client and drive.operator_ready,
                                 "distance_ready": drive.distance_action_ready and "move_distance" in drive.precision_ops,
                                 "angle_ready": drive.angle_ready and "turn_angle" in drive.precision_ops,
                                 "settings": settings, "speed_limit_mm_s": drive.speed_limit,
@@ -161,6 +177,7 @@ async def socket(request):
         if client == auto.owner:
             auto.stop()
         lift(client, stamp(), "disconnect")
+        drive.leave(client)
         clients.pop(client, None)
         sender.cancel()
         await asyncio.gather(sender, return_exceptions=True)
@@ -199,6 +216,7 @@ async def frame(request):
         headers = {"X-Frame": str(number), "Cache-Control": "no-store", "Vary": "Origin"}
         if request.headers.get("Origin") == PILOT_ORIGIN:
             headers["Access-Control-Allow-Origin"] = PILOT_ORIGIN
+            headers["Access-Control-Expose-Headers"] = "X-Frame"
         return web.Response(body=jpeg, content_type="image/jpeg", headers=headers)
     except ValueError:
         raise web.HTTPBadRequest()

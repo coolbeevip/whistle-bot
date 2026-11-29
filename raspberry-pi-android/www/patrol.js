@@ -64,8 +64,8 @@ function patrolRender() {
   $("start").disabled = !loaded || saving;
   $("editRoute").hidden = !!active;
   $("endEarly").hidden = !active;
-  $("liveContext").textContent = active ? "巡检位置 "+(n+1)+" / "+route.length : "手动遥控";
-  $("liveTitle").textContent = active ? route[n] : "驾驶";
+  $("liveContext").textContent = active ? "巡检位置 "+(n+1)+" / "+route.length : "Whistle Pilot";
+  $("liveTitle").textContent = active ? route[n] : "现场";
   $("assessment").hidden = !active;
   $("normal").disabled = $("issue").disabled = saving || !sameDevice;
   const finished = records.filter(r=>r.finished).sort((a,b)=>b.finished-a.finished);
@@ -73,8 +73,8 @@ function patrolRender() {
   $("recent").replaceChildren(finished.length ? reportRow(finished[0]) : element("p","完成巡检后，可在这里回看结果和现场照片。","empty"));
 }
 function page(name) {
-  release();
-  for (const key of ["home","live","reports"]) $(key+"Page").hidden = name !== key;
+  leaveDriving();
+  for (const key of ["home","live","plans","reports"]) $(key+"Page").hidden = name !== key;
   for (const b of document.querySelectorAll("nav button")) {
     if (b.dataset.page === name) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current");
   }
@@ -82,7 +82,7 @@ function page(name) {
   document.body.classList.toggle("driving", driving);
   $(driving ? "driveCamera" : "homeCamera").append($("camera"));
   $("expandCamera").hidden = driving;
-  if (name === "reports") stopPreview();
+  if (name === "reports" || name === "plans") stopPreview();
   else if (state && !preview) startPreview();
   render(); patrolRender(); window.scrollTo(0,0);
 }
@@ -98,8 +98,54 @@ $("cameraSheet").onclose = () => {
   $("expandCamera").focus();
 };
 for (const b of document.querySelectorAll("dialog .close")) b.onclick = () => b.closest("dialog").close();
-$("device").onclick = () => { release(); $("deviceSheet").showModal(); };
-$("exitDrive").onclick = () => page("home");
+function hosts() {
+  return JSON.parse(localStorage.getItem("pilot.hosts") || "null") || [localStorage.getItem("pilot.host")].filter(Boolean);
+}
+function saveHost(host) {
+  localStorage.setItem("pilot.hosts",JSON.stringify([host,...hosts().filter(h => h !== host)]));
+  localStorage.setItem("pilot.host",host);
+}
+function connectHost(host) {
+  $("host").value = host;
+  $("setup").requestSubmit();
+}
+$("device").onclick = () => {
+  leaveDriving();
+  $("saved").replaceChildren(...hosts().map(host => {
+    const b = element("button",host);
+    b.onclick = () => connectHost(host);
+    return b;
+  }));
+  $("saved").hidden = $("search").hidden = !!state;
+  $("results").replaceChildren();
+  $("deviceSheet").showModal();
+};
+$("search").onclick = async () => {
+  const plugin = window.Capacitor?.Plugins?.PilotDiscovery;
+  if (!plugin) { $("connectStatus").textContent = "请在 Android 上搜索，或输入树莓派地址"; return; }
+  $("search").disabled = true;
+  $("results").replaceChildren();
+  $("connectStatus").textContent = "正在搜索…";
+  try {
+    const {devices = []} = await plugin.find();
+    $("connectStatus").textContent = devices.length ? "请选择设备" : "未找到设备";
+    for (const id of devices) {
+      const b = element("button",id);
+      b.onclick = async () => {
+        const device = await plugin.find({deviceId:id});
+        if (device.host) connectHost(device.host + ":" + device.port);
+        else $("connectStatus").textContent = "设备未响应，请重新搜索";
+      };
+      $("results").append(b);
+    }
+  } catch { $("connectStatus").textContent = "搜索失败，请重试"; }
+  finally { $("search").disabled = false; }
+};
+$("connectCenter").onclick = () => $("device").click();
+$("exitDrive").onclick = () => { leaveDriving(); $("menu").showModal(); };
+for (const item of $("menu").querySelectorAll("[data-target]")) {
+  item.onclick = () => { $("menu").close(); page(item.dataset.target); };
+}
 $("driveDevice").onclick = () => $("device").click();
 $("assessment").onclick = () => { release(); $("checkSheet").showModal(); render(); };
 $("editRoute").onclick = () => { $("rooms").value = rooms.join("\n"); $("routeError").textContent=""; $("routeSheet").showModal(); };
@@ -175,4 +221,4 @@ $("today").textContent=new Date().toLocaleDateString("zh-CN",{month:"long",day:"
   });
   active=records.find(r=>!r.finished); loaded=true; patrolRender();
 })().catch(()=>{ $("message").textContent="无法打开本机巡检记录。"; });
-page("home");
+page("live");

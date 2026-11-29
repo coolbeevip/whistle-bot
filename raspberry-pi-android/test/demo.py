@@ -7,13 +7,19 @@ from pathlib import Path
 import sys
 import tempfile
 import time
-from unittest.mock import Mock, patch
+from types import ModuleType
 
 from aiohttp import web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "raspberry-pi"))
 JPEG = (HERE / "fixtures" / "camera.jpg").read_bytes()
+
+
+class BenchCamera:
+    def frame(self, after, width):
+        number = int(args.frame_clock.read_text()) if args.frame_clock and args.frame_clock.exists() else time.monotonic_ns()
+        return JPEG, number
 
 
 async def pilot_page(request):
@@ -25,6 +31,9 @@ async def simulation(app):
     async def tick():
         while True:
             drive = service.drive
+            if drive.operator and time.monotonic() >= drive.operator_deadline:
+                drive.leave(drive.operator)
+            drive.operator_ready = bool(drive.operator)
             if drive.hold and time.monotonic() >= drive.deadline:
                 drive.release(drive.hold[0])
             drive.settled = drive.hold is None
@@ -41,12 +50,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--lidar", action="store_true", help="publish synthetic sector distances")
+    parser.add_argument("--frame-clock", type=Path, help="file containing a controlled sensor timestamp")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), patch.dict(
-        sys.modules, {"camera": Mock()}
-    ), patch.object(time, "CLOCK_BOOTTIME", getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC), create=True):
+    with tempfile.TemporaryDirectory() as home:
+        os.environ["HOME"] = home
+        camera_module = ModuleType("camera")
+        camera_module.Camera = BenchCamera
+        sys.modules["camera"] = camera_module
+        if not hasattr(time, "CLOCK_BOOTTIME"):
+            time.CLOCK_BOOTTIME = time.CLOCK_MONOTONIC
         import server as service
-        service.camera.frame.side_effect = lambda *_: (JPEG, time.monotonic_ns())
         app = web.Application()
         app["demo_lidar"] = args.lidar
         app["pilot_demo"] = True
