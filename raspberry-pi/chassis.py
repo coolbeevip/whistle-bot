@@ -41,6 +41,7 @@ class Chassis:
         self.operator_ready = False
         self.operator_deadline = 0
         self.deadline = 0
+        self.battery_percent = None
         self.last_state = 0
         self.settled = False
         self.wake = asyncio.Event()
@@ -164,6 +165,9 @@ class Chassis:
                     self.distance_action_ready = bool(msg.get("precision_ready", self.calibrated))
                     self.settled = bool(msg.get("settled"))
                     self.online = bool(msg["driver_online"])
+                    percent = msg.get("battery_percent")
+                    self.battery_percent = (percent if msg.get("battery_valid") is True and
+                                            type(percent) is int and 0 <= percent <= 100 else None)
                     self.last_state = time.monotonic()
                 future = self.pending.get(msg.get("id"))
                 if future and not future.done():
@@ -206,6 +210,8 @@ class Chassis:
         if "drive_low" not in hello.get("capabilities", []):
             raise ValueError("Unsupported controller")
         self.precision_ops = set(hello.get("capabilities", []))
+        if "encoders" in self.precision_ops:
+            await self.call("subscribe", topic="encoders", hz=1)
         self.min_ticks = int(hello.get("basic_ticks_min", 150))
         self.max_ticks = int(hello.get("basic_ticks_max", 9000))
         self.last_state = time.monotonic()
@@ -296,6 +302,7 @@ class Chassis:
                 self.operator = None
                 self.operator_ready = False
                 self.port = self.hold = None
+                self.battery_percent = None
                 self.online = self.calibrated = False
                 self.buffer.clear()
                 self.session = self.lease = self.window = 0

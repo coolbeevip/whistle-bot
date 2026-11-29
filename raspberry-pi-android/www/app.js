@@ -2,6 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 let suspendedPointer = null;
+let nextClaimAt = 0, focused = true;
 let requested = false, owned = false, frameUntil = 0, frameTimer;
 const landscape = matchMedia("(orientation: landscape)");
 let socket, base, state, lastStatus, held, pointer, opening, preview;
@@ -40,21 +41,28 @@ function render() {
     if (owned && pointer != null) suspendedPointer = pointer;
     release();
   }
-  $("pad").hidden = !owned;
   $("pad").disabled = !inputReady();
   $("pad").dataset.direction = held || "";
-  $("claim").hidden = !state;
-  $("claim").textContent = owned ? "退出驾驶" : requested ? "申请中…" : "驾驶";
-  $("claim").disabled = !owned && (requested || typeof state?.pilot_owner !== "boolean" || !fresh() || !state?.online || state.drive_busy || performance.now() >= frameUntil);
   $("connectCenter").hidden = !!state;
   $("frameWarning").hidden = !owned || performance.now() < frameUntil;
   $("rotate").hidden = landscape.matches;
-  if (!state) return;
-  $("chassis").textContent = !fresh() ? "信号延迟" : !state.online ? "离线" :
+  const percent = fresh() && state.online ? state.battery_percent : null;
+  const validBattery = Number.isInteger(percent) && percent >= 0 && percent <= 100;
+  const batteryText = validBattery ? percent + "%" : "—";
+  $("batteryValue").textContent = batteryText;
+  $("batteryFill").setAttribute("width", validBattery ? 38.6 * percent / 100 : 0);
+  $("roverBattery").setAttribute("aria-label", validBattery ? "小车电量 " + batteryText : "小车电量未知");
+  const chassis = !state?.online ? "离线" : !fresh() ? "信号延迟" :
     state.drive_busy ? (held ? "行驶中" : "占用中") : "就绪";
-  const lidar = state.lidar;
-  $("lidarState").textContent = lidar?.status === "live" && fresh() ? "实时" :
+  const lidar = state?.lidar;
+  const radarConnected = lidar?.status === "live" && fresh();
+  const radar = radarConnected ? "实时" :
     lidar?.status === "stale" || lidar?.status === "live" ? "数据过期" : "未连接";
+  $("driveDevice").dataset.connected = String(!!state?.online);
+  $("driveDevice").setAttribute("aria-label","底盘" + chassis + "，设备连接");
+  $("radarToggle").dataset.connected = String(radarConnected);
+  $("radarToggle").setAttribute("aria-label","雷达" + radar + "，查看详情");
+  $("radarStatus").textContent = "雷达" + radar;
   $("sectors").hidden = !fresh() || lidar?.status !== "live";
   if (!$("sectors").hidden) {
     for (const id of ["front","right","rear","left"]) {
@@ -71,19 +79,41 @@ for (const sector of ["front","right","rear","left"]) {
   $("sectors").append(name, value);
 }
 
+const sizes = Array.from($("resolutions").querySelectorAll("button"));
+const savedWidth = localStorage.getItem("pilot.previewWidth");
+let previewWidth = sizes.some(button => button.value === savedWidth) ? savedWidth : "640";
+
+$("cameraState").onclick = () => {
+  release();
+  for (const button of sizes) button.setAttribute("aria-pressed", String(button.value === previewWidth));
+  $("resolutionSheet").showModal();
+  render();
+};
+for (const button of sizes) {
+  button.onclick = () => {
+    $("resolutionSheet").close();
+    if (button.value !== previewWidth) {
+      previewWidth = button.value;
+      localStorage.setItem("pilot.previewWidth", previewWidth);
+      if (preview) startPreview();
+    }
+    render();
+  };
+}
+
 function stopPreview() {
   clearTimeout(frameTimer);
   frameUntil = 0;
   if (preview) preview.abort();
   preview = null;
   $("view").replaceChildren();
+  $("cameraState").textContent = "";
 }
 
 async function startPreview() {
   stopPreview();
   const run = new AbortController();
   preview = run;
-  $("cameraState").textContent = "连接中…";
   let lastNumber = null;
   while (!run.signal.aborted) {
     const request = new AbortController();
@@ -92,7 +122,7 @@ async function startPreview() {
     const timeout = setTimeout(cancel, 3000);
     let url;
     try {
-      const response = await fetch(base + "/frame.jpg?width=640&after=" + (lastNumber ?? -1),
+      const response = await fetch(base + "/frame.jpg?width=" + previewWidth + "&after=" + (lastNumber ?? -1),
         {cache:"no-store", signal:request.signal});
       const number = response.headers.get("X-Frame");
       if (!response.ok || !number || !/^\d+$/.test(number)) throw Error("frame");
@@ -109,12 +139,11 @@ async function startPreview() {
         frameUntil = Number(frame.dataset.at) + 500;
         clearTimeout(frameTimer);
         frameTimer = setTimeout(render, 500);
-        $("cameraState").textContent = "实时";
+        $("cameraState").textContent = `${frame.naturalWidth} × ${frame.naturalHeight}`;
         render();
       }
     } catch {
       if (run.signal.aborted) return;
-      $("cameraState").textContent = "等待画面";
     } finally {
       clearTimeout(timeout);
       if (url) URL.revokeObjectURL(url);
@@ -129,13 +158,12 @@ function disconnect(message = "") {
   leaveDriving();
   const old = socket;
   socket = state = null;
+  nextClaimAt = 0;
   if (old) old.close();
   stopPreview();
   $("setup").hidden = false;
   $("disconnect").hidden = true;
   $("device").textContent = "连接设备";
-  $("chassis").textContent = "离线";
-  $("cameraState").textContent = $("lidarState").textContent = "未连接";
   $("sectors").hidden = true;
   $("connectStatus").textContent = message;
   $("connectCenter").textContent = message ? "重新连接" : "连接设备";
@@ -184,18 +212,19 @@ $("setup").onsubmit = event => {
       patrolRender();
     }
     lastStatus = performance.now();
+    if (!owned && focused && !document.hidden && landscape.matches && !$("livePage").hidden &&
+        !document.querySelector("dialog[open]") && next.pilot_owner === false &&
+        next.online && next.settled && !next.drive_busy && lastStatus < frameUntil && lastStatus >= nextClaimAt) {
+      requested = true;
+      nextClaimAt = lastStatus + 1200;
+      send("pilot_claim");
+    }
     $("message").textContent = typeof next.pilot_owner === "boolean" ? next.notice || "" : "请更新树莓派服务以启用驾驶";
     if (next.notice && held) release();
     render();
   };
 };
 $("disconnect").onclick = () => disconnect();
-$("claim").onclick = () => {
-  if (owned) return leaveDriving();
-  requested = true;
-  send("pilot_claim");
-  render();
-};
 const pad = $("pad");
 function steer(event) {
   if (!inputReady()) return;
@@ -240,7 +269,8 @@ setInterval(() => {
     send("pilot_keep");
   }
 }, 100);
-window.addEventListener("blur", leaveDriving);
+window.addEventListener("blur", () => { focused = false; leaveDriving(); });
+window.addEventListener("focus", () => { focused = true; });
 window.addEventListener("pagehide", () => disconnect());
 document.addEventListener("visibilitychange", () => { if (document.hidden) disconnect(); });
 landscape.addEventListener("change", render);

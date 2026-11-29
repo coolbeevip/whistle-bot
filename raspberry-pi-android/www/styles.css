@@ -37,18 +37,37 @@ body.driving {overflow:hidden;background:#111c25}
 #driveCamera #view img {object-fit:cover}
 #driveCamera .camera {background:#122331}
 #driveCamera .camera::after {content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#09162491,transparent 32%,transparent 68%,#09162473)}
-#driveCamera #cameraState {inset:auto auto var(--inset-y) 50%;transform:translateX(-50%);z-index:1;background:var(--hud);padding:4px 10px}
+#driveCamera #cameraState {inset:auto auto var(--inset-y) 50%;transform:translateX(-50%);z-index:1;padding:4px 10px}
 .hud-top {position:absolute;inset:max(10px,env(safe-area-inset-top)) var(--inset-x) auto;display:flex;align-items:flex-start;gap:8px}
-#livePage .hud-button,#radar summary {background:var(--hud);color:white;border:1px solid #c8e5ff54}
-#exitDrive {width:46px;font-size:32px;line-height:1;padding:0}
+#livePage .hud-button {background:var(--hud);color:white;border:1px solid #c8e5ff54}
+#exitDrive {right:0}
+.panel-handle {
+  position:absolute;top:50%;transform:translateY(-50%);width:44px;height:54px;
+  display:grid;justify-items:end;align-items:center;padding:0;border:0;background:transparent;
+  user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;
+}
+.panel-handle::before,.panel-handle::after {content:"";grid-area:1/1;pointer-events:none}
+.panel-handle::before {width:18px;height:48px;background:var(--paper);border-radius:9px 0 0 9px}
+.panel-handle::after {width:6px;height:6px;margin-right:4px;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(135deg)}
+.panel-handle:active::before {background:#d7e3ed}
+.panel-handle:focus:not(:focus-visible) {outline:none}
+.panel-handle:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
+#menu .panel-handle {right:100%}
+#menu .panel-handle::after {margin-right:8px;transform:rotate(-45deg)}
+body:has(#menu[open]) #exitDrive {visibility:hidden}
 .hud-title {flex:1;min-width:0}
 .hud-title small {color:#eef6ff}
 .hud-title h1 {font-size:20px;line-height:1.15;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#driveDevice span,#lidarState {color:#bed1de;font-size:12px}
-#driveDevice {font-size:14px}
+.sensor-tools {display:flex}
+#roverBattery {display:flex;align-items:center;margin-left:auto;height:44px;color:#e2f0fb;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+#roverBattery svg {width:48px;height:22px}
+.sensor-icon {position:relative;display:grid;place-items:center;width:44px;height:44px;padding:0;color:#e2f0fb;background:transparent;list-style:none}
+.sensor-icon::-webkit-details-marker {display:none}
+.sensor-icon svg {width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.sensor-icon img {width:22px;height:22px}
+.sensor-icon[data-connected=false] .sensor-on,.sensor-icon[data-connected=true] .sensor-off {display:none}
 #radar {position:relative}
-#radar summary {min-height:44px;border-radius:11px;gap:8px;padding:0 12px;font-size:14px}
-#radar dl {position:absolute;right:0;top:100%;width:150px;padding:12px;margin-top:4px;background:var(--hud);border-radius:10px}
+.radar-panel {position:absolute;left:0;top:100%;width:150px;padding:12px;margin-top:4px;background:var(--hud);border-radius:10px;font-size:14px}
 #livePage #pad {
   display:grid;position:absolute;left:var(--inset-x);bottom:var(--inset-y);margin:0;
   width:clamp(112px,32vh,156px);height:auto;aspect-ratio:1;border-radius:50%;padding:10px;
@@ -67,7 +86,30 @@ body.driving {overflow:hidden;background:#111c25}
 #pad[data-direction=left] i {transform:translateX(-65%)}
 #connectCenter,#frameWarning {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}
 #frameWarning {color:white;background:#263948;padding:8px 16px;border-radius:12px}
-#claim {position:absolute;right:var(--inset-x);bottom:var(--inset-y)}
 .menu-items,#saved,#results {display:grid;gap:6px;margin:8px 0}
 #assessment {position:absolute;left:50%;bottom:calc(var(--inset-y) + 36px);transform:translateX(-50%)}
 #rotate,.driving #message:not(:empty) {position:fixed;z-index:2;top:50%;left:50%;transform:translate(-50%,-50%);margin:0;padding:6px 12px;color:white;background:#182c41eb;border-radius:10px;pointer-events:none}
+
+#cameraState {position:absolute;top:10px;left:10px;z-index:1;min-height:44px;color:white;background:transparent;font-size:13px;text-shadow:0 1px 2px #000}
+#cameraState:empty {visibility:hidden}
+#resolutions {display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:12px}
+#resolutions button[aria-pressed=true] {background:var(--blue);color:white}
+
+#menu {
+  position:fixed;inset:0 0 0 auto;margin:0;width:clamp(160px,24vw,200px);max-width:none;
+  height:100%;height:100dvh;max-height:none;border-radius:0;background:var(--paper);padding:0;overflow:visible;
+}
+#menu .panel-content {
+  height:100%;
+  padding: max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) 16px;
+  overflow-y:auto;overscroll-behavior:contain;
+}
+#menu .menu-items {gap:2px;margin:8px 0 0}
+#menu .menu-items button {text-align:left;background:transparent}
+#menu .menu-items button:active {background:#e3eefb}
+#menu #settingsDevice {border-top:1px solid var(--line);border-radius:0;margin-top:6px}
+@media (prefers-reduced-motion:no-preference) {
+  #menu {transform:translateX(100%);transition:transform 190ms ease-out,display 190ms allow-discrete,overlay 190ms allow-discrete}
+  #menu[open] {transform:translateX(0)}
+  @starting-style {#menu[open] {transform:translateX(100%)}}
+}

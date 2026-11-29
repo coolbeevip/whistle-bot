@@ -64,8 +64,9 @@ function patrolRender() {
   $("start").disabled = !loaded || saving;
   $("editRoute").hidden = !!active;
   $("endEarly").hidden = !active;
-  $("liveContext").textContent = active ? "巡检位置 "+(n+1)+" / "+route.length : "Whistle Pilot";
-  $("liveTitle").textContent = active ? route[n] : "现场";
+  $("patrolProgress").hidden = !active;
+  $("liveContext").textContent = active ? "巡检位置 "+(n+1)+" / "+route.length : "";
+  $("liveTitle").textContent = active ? route[n] : "";
   $("assessment").hidden = !active;
   $("normal").disabled = $("issue").disabled = saving || !sameDevice;
   const finished = records.filter(r=>r.finished).sort((a,b)=>b.finished-a.finished);
@@ -142,10 +143,18 @@ $("search").onclick = async () => {
   finally { $("search").disabled = false; }
 };
 $("connectCenter").onclick = () => $("device").click();
+for (const handle of document.querySelectorAll(".panel-handle")) {
+  handle.oncontextmenu = event => event.preventDefault();
+}
 $("exitDrive").onclick = () => { leaveDriving(); $("menu").showModal(); };
+$("menu").onclick = event => {
+  if (event.target === $("menu") && event.clientX < $("menu").getBoundingClientRect().left) $("menu").close();
+};
 for (const item of $("menu").querySelectorAll("[data-target]")) {
   item.onclick = () => { $("menu").close(); page(item.dataset.target); };
 }
+$("settingsDevice").onclick = () => { $("menu").close(); $("device").click(); };
+$("settingsResolution").onclick = () => { $("menu").close(); $("cameraState").click(); };
 $("driveDevice").onclick = () => $("device").click();
 $("assessment").onclick = () => { release(); $("checkSheet").showModal(); render(); };
 $("editRoute").onclick = () => { $("rooms").value = rooms.join("\n"); $("routeError").textContent=""; $("routeSheet").showModal(); };

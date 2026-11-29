@@ -146,6 +146,7 @@ async def socket(request):
         while True:
             now = time.monotonic()
             await ws.send_json({"ticket": now, "online": drive.online, "phase": record.phase,
+                                "battery_percent": drive.battery_percent if drive.online and now - drive.last_state < 2 else None,
                                 "lidar": lidar.snapshot(now), "pilot_camera": True,
                                 "demo": request.app.get("pilot_demo", False),
                                 "precision_active": drive.hold == (client, "precision"),

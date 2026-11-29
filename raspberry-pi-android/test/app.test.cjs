@@ -39,16 +39,17 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
     await tab.getByLabel("树莓派地址").fill(new URL(base).host);
     await tab.getByText("连接",{exact:true}).click();
     await tab.locator("#driveCamera #view img").waitFor();
+    assert.equal(await tab.locator("#cameraState").innerText(),"640 × 360");
   }
   await connect(page);
-  assert.equal(await page.locator("#pad").isVisible(),false);
-  assert.deepEqual(packets,[]);
+  assert.equal(await page.locator("#patrolProgress").isHidden(),true);
+  await page.waitForFunction(() => !document.querySelector("#pad").disabled);
+  assert.equal(packets.some(p=>p.op==="down"),false);
   const visitor = await browser.newPage({viewport:{width:844,height:390}});
   await connect(visitor);
-  await page.locator("#claim").click();
   const pad = page.locator("#pad");
   await pad.waitFor();
-  await visitor.waitForFunction(() => document.querySelector("#claim").disabled);
+  await visitor.waitForFunction(() => document.querySelector("#pad").disabled);
   const box = await pad.boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x,box.y+10);
@@ -66,7 +67,7 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
   await leftUp;
   assert.deepEqual(packets.filter(p=>["up","down"].includes(p.op)).map(p=>[p.op,p.direction]),
     [["down","forward"],["up","forward"],["down","left"],["up","left"]]);
-  assert.equal(await visitor.locator("#claim").isDisabled(),true);
+  assert.equal(await visitor.locator("#pad").isDisabled(),true);
   await page.mouse.move(x,box.y+10);
   await page.mouse.down();
   fs.writeFileSync(clock,"42");
@@ -80,9 +81,10 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
   await page.mouse.up();
   assert.equal(packets.filter(p=>p.op==="down").length,downs);
   await page.locator("#exitDrive").click();
+  await visitor.waitForFunction(() => !document.querySelector("#pad").disabled);
+  await visitor.close();
   await page.locator("#menu .close").click();
-  assert.equal(await pad.isVisible(),false);
-  await visitor.waitForFunction(() => !document.querySelector("#claim").disabled);
+  await page.waitForFunction(() => !document.querySelector("#pad").disabled);
   await page.locator("#exitDrive").click();
   await page.getByRole("button",{name:"地图与巡检"}).click();
   await page.locator("#start").click();
@@ -109,8 +111,7 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
   await timed.clock.pauseAt(new Date("2026-11-29T12:00:01Z"));
   const link = timed.waitForEvent("websocket");
   await connect(timed);
-  await timed.locator("#claim").click();
-  await timed.locator("#pad").waitFor();
+  await timed.locator("#pad:enabled").waitFor();
   await timed.clock.runFor(250);
   await (await link).waitForEvent("framereceived");
   await timed.clock.runFor(249);
@@ -121,6 +122,5 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
   assert.equal(await timed.locator("#pad").isDisabled(),true);
   await timed.clock.resume();
   await timed.close();
-  await visitor.close();
   await page.close();
 });
