@@ -131,7 +131,8 @@ async def socket(request):
         while True:
             now = time.monotonic()
             await ws.send_json({"ticket": now, "online": drive.online, "phase": record.phase,
-                                "lidar": lidar.snapshot(now),
+                                "lidar": lidar.snapshot(now), "pilot_camera": True,
+                                "demo": request.app.get("pilot_demo", False),
                                 "precision_active": drive.hold == (client, "precision"),
                                 "auto": {"active": bool(auto.task), "status": auto.status, "step": auto.step,
                                          "instruction": auto.instruction, "configured": bool(auto.config)},
@@ -195,8 +196,10 @@ async def frame(request):
         if width not in SIZES:
             raise ValueError("Unsupported preview resolution")
         jpeg, number = await asyncio.to_thread(camera.frame, after, width)
-        return web.Response(body=jpeg, content_type="image/jpeg",
-                            headers={"X-Frame": str(number), "Cache-Control": "no-store"})
+        headers = {"X-Frame": str(number), "Cache-Control": "no-store", "Vary": "Origin"}
+        if request.headers.get("Origin") == PILOT_ORIGIN:
+            headers["Access-Control-Allow-Origin"] = PILOT_ORIGIN
+        return web.Response(body=jpeg, content_type="image/jpeg", headers=headers)
     except ValueError:
         raise web.HTTPBadRequest()
     except Exception as exc:

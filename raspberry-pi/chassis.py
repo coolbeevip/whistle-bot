@@ -171,13 +171,21 @@ class Chassis:
         return reply
 
     async def connected(self):
-        hello = await self.call("hello")
+        boot_deadline = time.monotonic() + 5
+        while True:
+            try:
+                hello = await self.call("hello")
+                break
+            except asyncio.TimeoutError:
+                if time.monotonic() >= boot_deadline:
+                    raise
         self.session = hello["session"]
         if "drive_low" not in hello.get("capabilities", []):
             raise ValueError("Unsupported controller")
         self.precision_ops = set(hello.get("capabilities", []))
         self.min_ticks = int(hello.get("basic_ticks_min", 150))
         self.max_ticks = int(hello.get("basic_ticks_max", 9000))
+        self.last_state = time.monotonic()
         active = None
         while True:
             self.wake.clear()

@@ -49,6 +49,7 @@ if __name__ == "__main__":
         service.camera.frame.side_effect = lambda *_: (JPEG, time.monotonic_ns())
         app = web.Application()
         app["demo_lidar"] = args.lidar
+        app["pilot_demo"] = True
         app.cleanup_ctx.append(simulation)
         app.add_routes([web.get("/frame.jpg", service.frame), web.get("/control", service.socket),
                         web.get("/", pilot_page), web.static("/", HERE.parent / "www")])
