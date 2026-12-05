@@ -170,60 +170,7 @@ class Chassis:
 
     def read(self):
         try:
-            self.buffer.extend(self.port.read(self.port.in_waiting or 1))
-            while b"\n" in self.buffer:
-                raw, _, self.buffer = self.buffer.partition(b"\n")
-                try:
-                    msg = json.loads(raw)
-                except (ValueError, UnicodeDecodeError):
-                    marker = RESET_TEXT.search(raw)
-                    if marker:
-                        logger.warning("ESP32 serial: %s", marker[0].decode("ascii"))
-                    continue
-                if not isinstance(msg, dict):
-                    continue
-                boot_id = msg.get("boot_id")
-                if type(boot_id) is int and boot_id != self.boot_id:
-                    logger.warning("ESP32 boot_id=%s previous=%s", boot_id, self.boot_id)
-                    self.boot_id = boot_id
-                    self.odom = None
-                    self.last_stop_reason = None
-                reason = msg.get("reason")
-                if isinstance(reason, str) and reason != self.last_stop_reason:
-                    self.last_stop_reason = reason
-                    if reason in ("timeout", "deadline", "feedback_lost", "disconnect", "imu_lost"):
-                        logger.warning("ESP32 stop=%s boot_id=%s", reason, self.boot_id)
-                if msg.get("event") == "control_window" and msg["lease"] == self.lease:
-                    self.window = msg["window"]
-                    self.window_received_at = time.monotonic()
-                    self.wake.set()
-                if msg.get("id") in self.manual_pending:
-                    self.manual_reply(msg)
-                if self.session and "driver_online" in msg:
-                    if "manual_max_mm_s" in msg:
-                        self.manual_max = int(msg["manual_max_mm_s"])
-                        self.calibrated = bool(msg.get("distance_ready")) and self.manual_max > 0
-                    self.angle_ready = bool(msg.get("precision_ready", msg.get("calibrated")))
-                    self.distance_action_ready = bool(msg.get("precision_ready", self.calibrated))
-                    self.settled = bool(msg.get("settled"))
-                    self.online = bool(msg["driver_online"])
-                    percent = msg.get("battery_percent")
-                    self.battery_percent = (percent if msg.get("battery_valid") is True and
-                                            type(percent) is int and 0 <= percent <= 100 else None)
-                    self.last_state = time.monotonic()
-                    odom = msg.get("wheel_odom") or {}
-                    values = tuple(odom.get(k) for k in ("x_mm", "y_mm", "yaw_rad"))
-                    if all(type(v) in (float, int) and math.isfinite(v) for v in values):
-                        self.odom = values
-                        self.odom_at = self.last_state - max(0, msg.get("feedback_age_ms", 0)) / 1000
-                        self.odom_frame = self.session, self.boot_id, msg.get("cal_revision")
-                    else:
-                        self.odom = None
-                future = self.pending.get(msg.get("id"))
-                if future and not future.done():
-                    future.set_result(msg)
-            if len(self.buffer) > 16384:
-                self.buffer.clear()
+            self.receive(self.port.read(self.port.in_waiting or 1))
         except (OSError, serial.SerialException):
             asyncio.get_running_loop().remove_reader(self.port.fileno())
             self.port_failed = True
@@ -232,6 +179,64 @@ class Chassis:
                 if not f.done():
                     f.set_exception(ConnectionError("USB disconnected"))
             self.wake.set()
+
+    def receive(self, data):
+        self.buffer.extend(data)
+        while b"\n" in self.buffer:
+            raw, _, self.buffer = self.buffer.partition(b"\n")
+            try:
+                msg = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                marker = RESET_TEXT.search(raw)
+                if marker:
+                    logger.warning("ESP32 serial: %s", marker[0].decode("ascii"))
+                continue
+            if isinstance(msg, dict):
+                self.dispatch(msg)
+        if len(self.buffer) > 16384:
+            self.buffer.clear()
+
+    def dispatch(self, msg):
+        boot_id = msg.get("boot_id")
+        if type(boot_id) is int and boot_id != self.boot_id:
+            logger.warning("ESP32 boot_id=%s previous=%s", boot_id, self.boot_id)
+            self.boot_id = boot_id
+            self.odom = None
+            self.last_stop_reason = None
+        reason = msg.get("reason")
+        if isinstance(reason, str) and reason != self.last_stop_reason:
+            self.last_stop_reason = reason
+            if reason in ("timeout", "deadline", "feedback_lost", "disconnect", "imu_lost"):
+                logger.warning("ESP32 stop=%s boot_id=%s", reason, self.boot_id)
+        if msg.get("event") == "control_window" and msg["lease"] == self.lease:
+            self.window = msg["window"]
+            self.window_received_at = time.monotonic()
+            self.wake.set()
+        if msg.get("id") in self.manual_pending:
+            self.manual_reply(msg)
+        if self.session and "driver_online" in msg:
+            if "manual_max_mm_s" in msg:
+                self.manual_max = int(msg["manual_max_mm_s"])
+                self.calibrated = bool(msg.get("distance_ready")) and self.manual_max > 0
+            self.angle_ready = bool(msg.get("precision_ready", msg.get("calibrated")))
+            self.distance_action_ready = bool(msg.get("precision_ready", self.calibrated))
+            self.settled = bool(msg.get("settled"))
+            self.online = bool(msg["driver_online"])
+            percent = msg.get("battery_percent")
+            self.battery_percent = (percent if msg.get("battery_valid") is True and
+                                    type(percent) is int and 0 <= percent <= 100 else None)
+            self.last_state = time.monotonic()
+            odom = msg.get("wheel_odom") or {}
+            values = tuple(odom.get(k) for k in ("x_mm", "y_mm", "yaw_rad"))
+            if all(type(v) in (float, int) and math.isfinite(v) for v in values):
+                self.odom = values
+                self.odom_at = self.last_state - max(0, msg.get("feedback_age_ms", 0)) / 1000
+                self.odom_frame = self.session, self.boot_id, msg.get("cal_revision")
+            else:
+                self.odom = None
+        future = self.pending.get(msg.get("id"))
+        if future and not future.done():
+            future.set_result(msg)
 
     def send_request(self, op, **fields):
         if self.port_failed:

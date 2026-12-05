@@ -2,8 +2,9 @@
 import asyncio
 import json
 import os
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from chassis import Chassis, DEFAULTS
 
@@ -201,3 +202,86 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
+
+class SessionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.events = []
+        self.drive = Chassis(lambda target, message: self.events.append((target, message)))
+        self.offset = 0
+        clock = Mock(wraps=time)
+        clock.monotonic.side_effect = lambda: time.monotonic() + self.offset
+        self.enterContext(patch("chassis.time", clock))
+        self.enterContext(patch.dict(os.environ, ROVER_SERIAL="mock"))
+        self.port, self.replacement = MockPort(), MockPort()
+        self.enterContext(patch("chassis.serial.Serial", side_effect=[self.port, self.replacement]))
+        self.addCleanup(self.close_unused_ports)
+        task = asyncio.create_task(self.drive.run())
+
+        async def shutdown():
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.addAsyncCleanup(shutdown)
+        await self.handshake(self.port, 11)
+
+    def close_unused_ports(self):
+        for port in (self.port, self.replacement):
+            if not port.closed:
+                port.close()
+
+    async def handshake(self, port, session):
+        hello = await port.expect("hello")
+        self.assertEqual(hello["session"], 0)
+        port.reply(hello, ok=True, session=session, capabilities=["drive_low", "move_distance"])
+        status = await port.expect("status")
+        self.assertEqual(status["session"], session)
+        port.reply(status, ok=True, driver_online=True, settled=True, precision_ready=True)
+        async with asyncio.timeout(1):
+            while not self.drive.online:
+                await asyncio.sleep(.001)
+
+    async def test_expired_hold_releases_late_claim_without_driving(self):
+        self.assertEqual(self.drive.press("A", "forward", DEFAULTS), "requested")
+        claim = await self.port.expect("claim")
+        self.offset += .3
+        self.drive.keep("A", "forward")
+        self.port.reply(claim, ok=True, lease=7, window=1)
+        release = await self.port.expect("release")
+        self.assertEqual(release["lease"], 7)
+        self.assertEqual(self.events, [(("A", "forward"), "hold_timeout")])
+
+    async def test_split_window_before_reply_and_keyed_precision_completion(self):
+        self.assertEqual(self.drive.start_precision("A", "forward", .1), "requested")
+        self.port.reply(await self.port.expect("claim"), ok=True, lease=7, window=1)
+        move = await self.port.expect("move_distance")
+        os.write(self.port.tx, b'{"event":"control_window",')
+        async with asyncio.timeout(1):
+            while not self.drive.buffer:
+                await asyncio.sleep(.001)
+        os.write(self.port.tx, b'"lease":7,"window":2}\n')
+        self.port.reply(move, ok=True, action_id=19)
+        heartbeat = await self.port.expect("heartbeat")
+        self.assertEqual(heartbeat["window"], 2)
+        self.port.reply(heartbeat, ok=True)
+        status = await self.port.expect("status")
+        self.assertEqual(status["request_key"], move["request_key"])
+        self.port.reply(status, ok=True, action_state="completed")
+        await self.port.expect("release")
+        self.assertEqual(self.events, [(("A", "precision"), "drive_ack"),
+                                       (("A", "precision"), "Completed")])
+
+    async def test_reenumeration_requires_new_input_and_fresh_lease(self):
+        self.assertEqual(self.drive.press("A", "forward", DEFAULTS), "requested")
+        self.port.reply(await self.port.expect("claim"), ok=True, lease=7, window=1)
+        await self.port.expect("drive_low")
+        os.close(self.port.tx)
+        self.port.tx = None
+        await self.handshake(self.replacement, 22)
+        self.assertTrue(self.port.closed)
+        self.assertIsNone(self.drive.hold)
+        self.assertIsNone(self.drive.operator)
+        self.assertFalse(self.drive.lease)
+        self.assertEqual(self.drive.press("B", "reverse", DEFAULTS), "requested")
+        claim = await self.replacement.expect("claim")
+        self.assertEqual(claim["session"], 22)
+        self.assertNotIn("lease", claim)
