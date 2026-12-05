@@ -155,6 +155,37 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await task
 
+    async def test_odometry_polling_keeps_manual_control_windows_responsive(self):
+        port = MockPort()
+        drive = Chassis(lambda *args: None)
+        with patch.dict(os.environ, ROVER_SERIAL="mock"), patch("chassis.serial.Serial", return_value=port):
+            task = asyncio.create_task(drive.run())
+            try:
+                hello = await port.expect("hello")
+                port.reply(hello, ok=True, session=2, capabilities=["drive_low", "wheel_odom", "encoders"])
+                status = await port.expect("status")
+                port.reply(status, ok=True, driver_online=True, settled=True,
+                           wheel_odom={"x_mm": 0, "y_mm": 0, "yaw_rad": 0})
+                await asyncio.sleep(.02)
+                self.assertEqual(drive.odom, (0, 0, 0))
+                self.assertEqual(drive.reserve("app"), "")
+                claim = await port.expect("claim")
+                port.reply(claim, ok=True, lease=7, window=10)
+                port.reply(await port.expect("drive_low"), ok=True)
+                next_status = await port.expect("status")
+                os.write(port.tx, b'{"event":"control_window","lease":7,"window":11}\n')
+                neutral = await port.expect("drive_low")
+                self.assertEqual((neutral["window"], neutral["left_dir"], neutral["right_dir"]), (11, 0, 0))
+                port.reply(next_status, ok=True, driver_online=True, settled=True,
+                           wheel_odom={"x_mm": 20, "y_mm": 0, "yaw_rad": 0})
+                port.reply(neutral, ok=True)
+                await asyncio.sleep(.02)
+                self.assertEqual(drive.odom, (20, 0, 0))
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
     async def test_physical_disconnect_reopens_device(self):
         first, second = MockPort(), MockPort()
         drive = Chassis(lambda *args: None)

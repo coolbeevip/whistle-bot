@@ -300,12 +300,11 @@ class Chassis:
         if "drive_low" not in hello.get("capabilities", []):
             raise ValueError("Unsupported controller")
         self.precision_ops = set(hello.get("capabilities", []))
-        if "encoders" in self.precision_ops:
-            await self.call("subscribe", topic="encoders", hz=5)
         self.min_ticks = int(hello.get("basic_ticks_min", 150))
         self.max_ticks = int(hello.get("basic_ticks_max", 9000))
         self.last_state = time.monotonic()
         lease_holder = lease_mode = None
+        last_status_request = 0
         while True:
             self.wake.clear()
             if self.port_failed:
@@ -362,7 +361,16 @@ class Chassis:
                     if self.hold is target:
                         self.hold = None
                     continue
-            elif time.monotonic() - self.last_state > (1.5 if "encoders" in self.precision_ops else .65):
+            # Pace full odometry replies on the 115200-baud link. Never block
+            # a new drive window or neutral command waiting for telemetry.
+            if "wheel_odom" in self.precision_ops and lease_mode != "precision":
+                now = time.monotonic()
+                if now - self.last_state > .08 and now - last_status_request > .22:
+                    self.send_request("status")
+                    last_status_request = now
+                if now - self.last_state > 1.5:
+                    raise SessionLost("status telemetry timed out")
+            elif not self.lease and time.monotonic() - self.last_state > .65:
                 reply = await self.call("status")
                 if not reply.get("ok"):
                     raise SessionLost("status rejected")
