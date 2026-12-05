@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f5f7fa"><title>Whistle Pilot</title>
-<link rel="stylesheet" href="styles.css"><script src="app.js" defer></script><script src="navigation.js" defer></script></head>
+<link rel="stylesheet" href="styles.css"><script src="app.js" defer></script><script src="mapping.js" defer></script><script src="navigation.js" defer></script></head>
 <body><main><header><div class="brand"><b aria-hidden="true">W</b> Whistle Pilot</div><button id="device" class="pill">连接设备</button></header>
 <p id="message" role="status"></p>
 <section id="livePage" hidden>
@@ -48,8 +48,20 @@
 <section id="mapsPage" hidden>
   <h1>地图</h1>
   <div class="pair"><button id="startAutoMap" disabled>自动探索建图</button><button id="startManualMap" disabled>手动遥控建图</button></div>
+  <button id="resumeMap" hidden>继续建图</button><button id="previewDraft" hidden>预览草稿</button><p id="draftReason" role="status"></p>
   <h2>已保存地图</h2><div id="mapList"><p class="empty">暂无已保存地图</p></div>
 </section>
+<section id="mappingPage" hidden>
+  <canvas id="mapCanvas" role="img" aria-label="实时地图"></canvas>
+  <h1 id="mapTitle"></h1>
+  <p id="mapReason" role="status"></p>
+  <div id="mapActions">
+    <button id="continueMap" hidden>继续建图</button>
+    <button id="finishMap" hidden>结束建图</button>
+    <button id="saveMap" hidden>保存地图</button>
+  </div>
+</section>
+<dialog id="nameMap"><form id="mapNameForm"><label for="mapName">地图名称</label><input id="mapName" required><div class="pair"><button type="button" class="close">取消</button><button class="primary">确认保存</button></div></form></dialog>
 <dialog id="menu" aria-labelledby="menuTitle"><button class="panel-handle close" aria-label="收起菜单"></button><div class="panel-content"><h2 id="menuTitle">菜单</h2><div class="menu-items"><button data-target="live">驾驶</button><button data-target="maps">地图</button><button data-target="plans">计划</button><button data-target="reports">记录</button><button id="settingsDevice">设备连接</button><button id="settingsResolution">预览分辨率</button></div></div></dialog>
 <section id="plansPage" hidden><h1>计划</h1><p>暂无定时计划</p></section>
 <section id="reportsPage" hidden><small>保存在此手机</small><h1>巡检记录</h1><div id="reports"></div></section>

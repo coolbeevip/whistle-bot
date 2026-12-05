@@ -7,6 +7,7 @@ import math
 import os
 import re
 import shutil
+import sqlite3
 import time
 import uuid
 from pathlib import Path
@@ -16,6 +17,7 @@ from auto_drive import AutoDrive, OWNER, ask, configuration, save_config
 from recording import MIN_FREE, Recording, stamp
 from camera import Camera
 from lidar import Lidar
+from mapping import Mapping
 from resolutions import SIZES
 from chassis import Chassis, DIRECTIONS
 from preferences import GEARS, load_settings, update_setting
@@ -43,6 +45,7 @@ def drive_result(target, result):
 
 
 drive = Chassis(drive_result)
+mapping = Mapping(drive, lidar)
 auto = AutoDrive(drive, camera, record.add)
 
 
@@ -63,6 +66,45 @@ async def message(client, data, when):
     direction = data.get("direction")
     now = time.monotonic()
     fresh = 0 <= now - float(data.get("ticket", 0)) <= .35
+    peer = clients[client]
+    if op == "map_view":
+        peer["map_view"] = bool(data.get("active"))
+        if not peer["map_view"] and client == mapping.owner:
+            lift(client, when, "exit_map")
+            mapping.stop("paused", "已离开建图界面")
+        peer.pop("map_revision", None)
+        peer.pop("library_version", None)
+        return
+    if isinstance(op, str) and op.startswith("map_"):
+        if not fresh and op not in ("map_pause", "map_finish"):
+            raise ValueError("操作已过期，请重试")
+        if op in ("map_manual", "map_resume"):
+            if not peer.get("map_view") or (op == "map_resume" and data.get("id") != mapping.key):
+                raise ValueError("请重新打开当前草稿")
+            if auto.task:
+                raise ValueError("底盘被占用")
+            mapping.start(client, now, resume=op == "map_resume")
+        elif op == "map_keep":
+            mapping.keep(client, now)
+            return
+        elif op in ("map_pause", "map_finish"):
+            if client == mapping.owner or (op == "map_finish" and mapping.phase == "paused" and data.get("id") == mapping.key):
+                lift(client, when, "map_stop")
+                mapping.stop("paused" if op == "map_pause" else "preview", "已切换到驾驶" if op == "map_pause" else "")
+        elif op == "map_save":
+            mapping.save(data.get("id"), data.get("name"))
+        elif op == "map_open":
+            peer["saved_map"] = mapping.store.read(data.get("id"))
+        peer["notice"] = ""
+        return
+    if mapping.owner == client:
+        if op == "pilot_leave":
+            mapping.stop("paused", "已退出驾驶")
+        elif op not in ("down", "hold", "up"):
+            return
+    if op in ("down", "hold", "precision", "auto_start") and peer.get("map_view"):
+        if mapping.owner != client or mapping.phase != "running" or mapping.mode != "manual" or op not in ("down", "hold"):
+            raise ValueError("建图已暂停")
     if op == "pilot_claim":
         clients[client]["notice"] = drive.reserve(client) if fresh and not auto.task else "无法取得驾驶权"
         return
@@ -152,7 +194,24 @@ async def socket(request):
     async def send_status():
         while True:
             now = time.monotonic()
-            await ws.send_json({"ticket": now, "online": drive.online, "phase": record.phase,
+            extra = {}
+            peer = clients[client]
+            if peer.get("map_view"):
+                extra["mapping"] = dict(phase=mapping.phase, mode=mapping.mode, id=mapping.key,
+                                        owner=mapping.owner == client, reason=mapping.reason)
+                revision = (mapping.key, mapping.grid.revision) if mapping.grid else None
+                if revision and peer.get("map_revision") != revision:
+                    extra["map_image"] = mapping.grid.snapshot()
+                    peer["map_revision"] = revision
+                if peer.get("library_version") != mapping.library_version:
+                    try:
+                        extra["maps"] = mapping.store.entries()
+                        peer["library_version"] = mapping.library_version
+                    except (OSError, sqlite3.Error):
+                        peer["notice"] = "无法读取地图列表"
+                if "saved_map" in peer:
+                    extra["saved_map"] = peer.pop("saved_map")
+            await ws.send_json({**extra, "ticket": now, "online": drive.online, "phase": record.phase,
                                 "battery_percent": drive.battery_percent if drive.online and now - drive.last_state < 2 else None,
                                 "lidar": lidar.snapshot(now), "pilot_camera": True, "pilot_gears": True,
                                 "demo": request.app.get("pilot_demo", False),
@@ -182,6 +241,8 @@ async def socket(request):
             except Exception as exc:
                 clients[client]["notice"] = str(exc)[:120]
     finally:
+        if client == mapping.owner:
+            mapping.stop("paused", "控制连接中断")
         if client == auto.owner:
             auto.stop()
         lift(client, stamp(), "disconnect")
@@ -284,10 +345,19 @@ async def maintenance():
         await asyncio.to_thread(camera.idle)
 
 
+async def update_mapping():
+    while True:
+        owner = mapping.owner
+        mapping.tick(time.monotonic())
+        if owner and not mapping.owner:
+            lift(owner, stamp(), "mapping_stopped")
+        await asyncio.sleep(.05)
+
+
 async def lifecycle(app):
     VIDEOS.mkdir(parents=True, exist_ok=True)
     tasks = [asyncio.create_task(drive.run()), asyncio.create_task(lidar.run()),
-             asyncio.create_task(maintenance())]
+             asyncio.create_task(maintenance()), asyncio.create_task(update_mapping())]
     yield
     auto.stop()
     if auto.task:

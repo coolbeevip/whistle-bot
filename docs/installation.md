@@ -39,6 +39,7 @@ X3 Pro 雷达的安装角由服务环境变量 `ROVER_LIDAR_YAW_DEG` 指定。�
 | --- | --- |
 | `~/Videos/whistle-rover/` | 每段录像的 MP4、JSON 和录制中的临时目录。可用 `ROVER_RECORDINGS` 改变路径 |
 | `~/.config/whistle-rover/` | 底盘偏好与可选 AI 服务凭据 |
+| `~/.local/share/whistle-rover/maps/` | 已命名保存的雷达地图，可用 `ROVER_MAPS` 指定目录。暂停中的草稿保留在运行中的车端服务。 |
 | 浏览器本地存储 | 当前设备的预览、录像分辨率选择 |
 
 升级时先结束驾驶任务并完成录像，再更新服务文件并执行 `systemctl --user restart rover-camera`。排查启动问题可运行 `journalctl --user -u rover-camera -n 50`。

@@ -136,6 +136,36 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   }
   assert.equal(packets.filter(p=>p.op==="down").length,downs);
 
+  async function menu(destination) {
+    await page.getByRole("button", {name:"展开菜单"}).click();
+    await page.getByRole("dialog", {name:"菜单"}).getByRole("button", {name:destination, exact:true}).click();
+  }
+  await menu("地图");
+  await page.getByRole("button", {name:"手动遥控建图"}).click({timeout:3000});
+  await page.getByRole("img", {name:"实时地图"}).waitFor();
+  await page.locator("#pad:enabled").waitFor();
+  const mapPad = await pad.boundingBox();
+  await page.mouse.move(mapPad.x + mapPad.width/2, mapPad.y+10);
+  await page.mouse.down();
+  await control.waitForEvent("framereceived", {predicate:moving, timeout:2000});
+  await page.mouse.up();
+  await menu("驾驶");
+  await menu("地图");
+  await page.getByRole("button", {name:"继续建图"}).click();
+  await page.getByRole("button", {name:"结束建图"}).waitFor();
+  await page.reload();
+  await page.getByRole("button", {name:"连接设备",exact:true}).first().click();
+  await page.locator("#saved button").first().click();
+  await page.locator("#deviceSheet").waitFor({state:"hidden"});
+  await menu("地图");
+  await page.getByText("控制连接中断",{exact:true}).waitFor();
+  await page.getByRole("button", {name:"继续建图"}).click();
+  await page.getByRole("button", {name:"结束建图"}).click();
+  await page.getByRole("button", {name:"保存地图"}).click();
+  await page.getByLabel("地图名称").fill("客厅");
+  await page.getByRole("button", {name:"确认保存"}).click();
+  await page.getByRole("button", {name:"客厅", exact:true}).click();
+  await page.getByRole("heading", {name:"客厅", exact:true}).waitFor();
   fs.writeFileSync(clock,"100");
   const timed = await browser.newPage({viewport:{width:844,height:390}});
   await timed.clock.install({time:new Date("2026-11-29T12:00:00Z")});

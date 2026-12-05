@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+"use strict";
+let mapRequest = "", savedMap = null, draftImage = null, renderedImage = null;
+let raster = null;
+
+function mapCommand(op, fields = {}) {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({op, browser_ms:Date.now(), ticket:state?.ticket, ...fields}));
+  }
+}
+
+function manualMapDriving() {
+  return !$("mappingPage").hidden && !savedMap && state?.mapping?.owner &&
+    state.mapping.mode === "manual" && state.pilot_owner;
+}
+
+function drawMap() {
+  if (!raster || !renderedImage || $("mappingPage").hidden) return;
+  const canvas = $("mapCanvas");
+  canvas.width = Math.round(canvas.clientWidth * devicePixelRatio);
+  canvas.height = Math.round(canvas.clientHeight * devicePixelRatio);
+  const ctx = canvas.getContext("2d");
+  const scale = .88 * Math.min(canvas.width / raster.width, canvas.height / raster.height);
+  const x = (canvas.width - raster.width * scale)/2, y = (canvas.height - raster.height * scale)/2;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(raster, x, y, raster.width * scale, raster.height * scale);
+  if (savedMap) return;
+  const {left, top, pose} = renderedImage;
+  ctx.translate(x + (pose[0] - left + .5)*scale, y + (top - pose[1] + .5)*scale);
+  ctx.rotate(-pose[2]);
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  ctx.fillStyle = "#176dc1";
+  ctx.strokeStyle = "white";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(12,0);
+  ctx.lineTo(-8,-7);
+  ctx.lineTo(-5,0);
+  ctx.lineTo(-8,7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function showRaster(image) {
+  if (!image || renderedImage === image) return;
+  renderedImage = image;
+  const next = new Image();
+  next.onload = () => {
+    if (renderedImage !== image) return;
+    raster = next;
+    drawMap();
+  };
+  next.src = "data:image/png;base64," + image.png;
+}
+window.addEventListener("resize", drawMap);
+
+function requestMap(op) {
+  savedMap = null;
+  mapRequest = op;
+  mapCommand(op, {id:state?.mapping?.id});
+}
+
+function clearMapConnection() {
+  mapRequest = "";
+  savedMap = draftImage = raster = renderedImage = null;
+  $("mapList").replaceChildren(element("p","连接小车后可查看地图","empty"));
+  $("mapCanvas").width = $("mapCanvas").width;
+  $("startManualMap").disabled = true;
+  for (const id of ["continueMap","finishMap","saveMap","resumeMap","previewDraft"]) $(id).hidden = true;
+  $("draftReason").textContent = $("mapReason").textContent = "控制连接已断开";
+}
+
+function receiveMap(next) {
+  const m = next.mapping;
+  if (!m) return;
+  if (next.maps) {
+    const rows = next.maps.map(entry => {
+      const button = element("button",entry.name,"report-row");
+      button.onclick = () => mapCommand("map_open", {id:entry.id});
+      return button;
+    });
+    $("mapList").replaceChildren(...(rows.length ? rows : [element("p","暂无已保存地图","empty")]));
+  }
+  if (next.map_image) draftImage = next.map_image;
+  if (next.saved_map) {
+    savedMap = next.saved_map;
+    page("mapping");
+  }
+  if ((mapRequest === "map_manual" || mapRequest === "map_resume") && m.owner) {
+    mapRequest = "";
+    page("mapping");
+  }
+  if (mapRequest === "map_save" && m.phase === "idle") {
+    mapRequest = "";
+    draftImage = null;
+    page("maps");
+  }
+  if (next.notice) mapRequest = "";
+  const paused = m.phase === "paused", preview = m.phase === "preview";
+  const available = next.online && next.settled && !next.drive_busy && next.lidar?.status === "live";
+  $("startManualMap").disabled = !available || m.phase !== "idle";
+  $("resumeMap").hidden = !paused;
+  $("resumeMap").disabled = !available;
+  $("previewDraft").hidden = !preview && !paused;
+  $("draftReason").textContent = next.notice || m.reason;
+  if ($("mappingPage").hidden) return;
+  $("mapTitle").textContent = savedMap ? savedMap.name : preview ? "地图草稿" : "手动遥控建图";
+  $("mapReason").textContent = next.notice || (savedMap ? "" : m.reason);
+  $("continueMap").hidden = !!savedMap || !paused;
+  $("continueMap").disabled = !available;
+  $("finishMap").hidden = !!savedMap || (!m.owner && !paused);
+  $("saveMap").hidden = !!savedMap || !preview;
+  pad.hidden = !manualMapDriving();
+  showRaster(savedMap?.image || draftImage);
+}
+
+$("startManualMap").onclick = () => requestMap("map_manual");
+$("continueMap").onclick = $("resumeMap").onclick = () => requestMap("map_resume");
+$("previewDraft").onclick = () => {
+  savedMap = null;
+  page("mapping");
+  receiveMap(state);
+};
+$("finishMap").onclick = () => {
+  release();
+  mapCommand("map_finish", {id:state?.mapping?.id});
+};
+$("saveMap").onclick = () => {
+  $("mapName").value = "";
+  $("nameMap").showModal();
+};
+$("mapNameForm").onsubmit = event => {
+  event.preventDefault();
+  const name = $("mapName").value.trim();
+  if (!name) return;
+  mapRequest = "map_save";
+  mapCommand("map_save", {id:state?.mapping?.id, name});
+  $("nameMap").close();
+};

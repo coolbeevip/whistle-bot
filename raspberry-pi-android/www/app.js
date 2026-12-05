@@ -44,8 +44,8 @@ function leaveDriving() {
 }
 
 function inputReady() {
-  return owned && fresh() && state.online &&
-    landscape.matches && !document.hidden && !$("livePage").hidden && !document.querySelector("dialog[open]");
+  return fresh() && state.online && ((owned && !livePage.hidden) || manualMapDriving()) &&
+    landscape.matches && !document.hidden && !document.querySelector("dialog[open]");
 }
 
 function fresh() {
@@ -316,6 +316,7 @@ function disconnect(message = "") {
   leaveDriving();
   const old = socket;
   socket = state = null;
+  clearMapConnection();
   selectedGear = "gear1";
   for (const key of gearPad.children) key.setAttribute("aria-pressed", String(key.value === selectedGear));
   nextClaimAt = 0;
@@ -368,6 +369,8 @@ $("setup").onsubmit = event => {
     owned = requested && next.pilot_owner === true;
     state = next;
     if (first && !livePage.hidden) startPreview();
+    if (first && (!$("mapsPage").hidden || !$("mappingPage").hidden)) mapCommand("map_view", {active:true});
+    receiveMap(next);
     lastStatus = performance.now();
     if (!owned && focused && !document.hidden && landscape.matches && !$("livePage").hidden &&
         !document.querySelector("dialog[open]") && next.pilot_owner === false &&
@@ -407,6 +410,10 @@ setInterval(() => {
   if (!state) return;
   if (performance.now() - lastStatus > 3000) return disconnect("设备连接超时。");
   render();
+  if (state.mapping?.owner && fresh() && !socket.bufferedAmount && !document.hidden) {
+    mapCommand("map_keep");
+    if (held && manualMapDriving()) send("hold", held);
+  }
   if (owned && fresh() && !socket.bufferedAmount) {
     if (held) send("hold", held);
     send("pilot_keep");

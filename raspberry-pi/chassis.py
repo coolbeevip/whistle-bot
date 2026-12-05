@@ -44,6 +44,8 @@ class Chassis:
         self.session = self.lease = self.window = self.seq = 0
         self.online = False
         self.boot_id = None
+        self.odom = self.odom_frame = None
+        self.odom_at = 0
         self.last_stop_reason = None
         self.min_ticks, self.max_ticks = 150, 9000
         self.calibrated = False
@@ -184,6 +186,7 @@ class Chassis:
                 if type(boot_id) is int and boot_id != self.boot_id:
                     logger.warning("ESP32 boot_id=%s previous=%s", boot_id, self.boot_id)
                     self.boot_id = boot_id
+                    self.odom = None
                     self.last_stop_reason = None
                 reason = msg.get("reason")
                 if isinstance(reason, str) and reason != self.last_stop_reason:
@@ -208,6 +211,14 @@ class Chassis:
                     self.battery_percent = (percent if msg.get("battery_valid") is True and
                                             type(percent) is int and 0 <= percent <= 100 else None)
                     self.last_state = time.monotonic()
+                    odom = msg.get("wheel_odom") or {}
+                    values = tuple(odom.get(k) for k in ("x_mm", "y_mm", "yaw_rad"))
+                    if all(type(v) in (float, int) and math.isfinite(v) for v in values):
+                        self.odom = values
+                        self.odom_at = self.last_state - max(0, msg.get("feedback_age_ms", 0)) / 1000
+                        self.odom_frame = self.session, self.boot_id, msg.get("cal_revision")
+                    else:
+                        self.odom = None
                 future = self.pending.get(msg.get("id"))
                 if future and not future.done():
                     future.set_result(msg)
@@ -290,7 +301,7 @@ class Chassis:
             raise ValueError("Unsupported controller")
         self.precision_ops = set(hello.get("capabilities", []))
         if "encoders" in self.precision_ops:
-            await self.call("subscribe", topic="encoders", hz=1)
+            await self.call("subscribe", topic="encoders", hz=5)
         self.min_ticks = int(hello.get("basic_ticks_min", 150))
         self.max_ticks = int(hello.get("basic_ticks_max", 9000))
         self.last_state = time.monotonic()
@@ -368,6 +379,7 @@ class Chassis:
         self.operator_ready = self.online = self.calibrated = self.settled = False
         self.battery_percent = None
         self.buffer.clear()
+        self.odom = None
         self.session = self.lease = self.window = 0
 
     async def run(self):

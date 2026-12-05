@@ -43,9 +43,17 @@ function reportRow(run) {
   return row;
 }
 function page(name) {
+  if (!$("mappingPage").hidden && state?.mapping?.owner && name !== "mapping") {
+    mapCommand("map_pause");
+  }
   leaveDriving();
-  for (const key of ["live","maps","plans","reports"]) $(key+"Page").hidden = key !== name;
+  for (const key of ["live","maps","mapping","plans","reports"]) $(key+"Page").hidden = key !== name;
   document.body.classList.toggle("driving", name === "live");
+  const showingMap = name === "mapping" || name === "maps";
+  if (!showingMap) mapRequest = "";
+  if (state) mapCommand("map_view", {active:showingMap});
+  if (name === "live" || name === "mapping") $(name+"Page").append(pad);
+  pad.hidden = name === "mapping" && !manualMapDriving();
   if (name !== "live") stopPreview();
   else if (state && !preview) startPreview();
   render();

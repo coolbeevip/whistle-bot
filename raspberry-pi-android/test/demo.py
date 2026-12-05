@@ -29,7 +29,9 @@ async def pilot_page(request):
 
 async def simulation(app):
     service.drive.online = service.drive.settled = True
+    x = heading = 0.0
     async def tick():
+        nonlocal x, heading
         while True:
             drive = service.drive
             if drive.operator and time.monotonic() >= drive.operator_deadline:
@@ -38,15 +40,25 @@ async def simulation(app):
             if drive.hold and time.monotonic() >= drive.deadline:
                 drive.release(drive.hold[0])
             drive.settled = drive.hold is None
+            if drive.hold:
+                if drive.hold[1] == "forward":
+                    x += 10
+                elif drive.hold[1] == "left":
+                    heading += .03
+            drive.odom = x, 0, heading
+            drive.odom_frame = 1, 1, 1
+            drive.odom_at = time.monotonic()
             if app["demo_lidar"]:
                 ranges = [0] * 180
                 ranges[0], ranges[45], ranges[135] = 800, 1200, 650
                 service.lidar.publish(front=800, right=1200, rear=None, left=650, ranges_mm=ranges)
             await asyncio.sleep(.05)
     worker = asyncio.create_task(tick())
+    mapper = asyncio.create_task(service.update_mapping())
     yield
     worker.cancel()
-    await asyncio.gather(worker, return_exceptions=True)
+    mapper.cancel()
+    await asyncio.gather(worker, mapper, return_exceptions=True)
 
 
 if __name__ == "__main__":
@@ -56,6 +68,7 @@ if __name__ == "__main__":
     parser.add_argument("--frame-clock", type=Path, help="file containing a controlled sensor timestamp")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as home:
+        os.environ["ROVER_MAPS"] = home + "/maps"
         os.environ["HOME"] = home
         camera_module = ModuleType("camera")
         camera_module.Camera = BenchCamera
