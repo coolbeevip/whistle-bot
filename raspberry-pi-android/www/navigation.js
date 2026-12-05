@@ -47,6 +47,7 @@ const drivingHud = document.querySelector("#livePage .hud-top");
 let currentPage, deviceOrigin, discoveryAttempt = 0;
 
 function page(name) {
+  if (name === "mapping" && currentPage !== name) mapKey = "";
   currentPage = name;
   if (!$("mappingPage").hidden && state?.mapping?.owner && name !== "mapping") {
     mapCommand("map_pause");
@@ -54,7 +55,7 @@ function page(name) {
   leaveDriving();
   for (const key of ["live","maps","mapping","plans","reports","device"]) $(key+"Page").hidden = key !== name;
   const destination = $(name+"Page");
-  $("radar").open = false;
+  $("radar").open = $("imuDetails").open = false;
   if (name !== "device") (name === "live" ? drivingHud : destination.querySelector(".screen-head")).prepend(sensors);
   $("exitDrive").hidden = name === "device";
   for (const button of $("menu").querySelectorAll("[data-target]")) {

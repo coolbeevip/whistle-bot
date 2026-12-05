@@ -23,13 +23,23 @@ for (const button of gearPad.children) {
   };
 }
 
-function send(op, direction) {
+function send(op, direction, fields) {
   if (socket?.readyState === WebSocket.OPEN) {
-    const packet = {op, direction, browser_ms:Date.now(), ticket:state?.ticket};
+    const packet = {op, direction, browser_ms:Date.now(), ticket:state?.ticket, ...fields};
     if (op === "down" && state?.pilot_gears) packet.gear = selectedGear;
     socket.send(JSON.stringify(packet));
   }
 }
+
+function supportsCollisionGuard() {
+  return typeof state?.settings?.collision_guard === "boolean";
+}
+
+const collisionGuard = $("collisionGuard");
+collisionGuard.onclick = event => {
+  event.preventDefault(); // Display the setting confirmed by the rover.
+  send("chassis_setting", undefined, {key:"collision_guard", value:!state.settings.collision_guard});
+};
 
 function release() {
   if (held) send("up", held);
@@ -44,7 +54,7 @@ function leaveDriving() {
 }
 
 function inputReady() {
-  return fresh() && state.online && ((owned && !livePage.hidden) || manualMapDriving()) &&
+  return fresh() && state.online && ((owned && !livePage.hidden && supportsCollisionGuard()) || manualMapDriving()) &&
     landscape.matches && !document.hidden && !document.querySelector("dialog[open]");
 }
 
@@ -143,6 +153,11 @@ function renderScan(ranges) {
 }
 
 function render() {
+  collisionGuard.checked = state?.settings?.collision_guard ?? true;
+  collisionGuard.disabled = !fresh() || !supportsCollisionGuard();
+  const hint = !state ? "连接设备后可设置" : !supportsCollisionGuard() ? "请更新树莓派服务以启用防碰撞" :
+    collisionGuard.checked ? "遇障或雷达缺测时停车" : "已关闭，由驾驶者判断距离";
+  if ($("guardHint").textContent !== hint) $("guardHint").textContent = hint;
   if (!inputReady()) {
     release();
   }
@@ -166,11 +181,22 @@ function render() {
   renderScan(radarConnected ? lidar.ranges_mm : null);
   const radar = radarConnected ? "实时" :
     lidar?.status === "stale" || lidar?.status === "live" ? "数据过期" : "未连接";
-  $("driveDevice").dataset.connected = String(!!state?.online);
-  $("driveDevice").setAttribute("aria-label","底盘" + chassis + "，设备连接");
-  $("radarToggle").dataset.connected = String(radarConnected);
-  $("radarToggle").setAttribute("aria-label","雷达" + radar + "，查看详情");
+  $("driveDevice").dataset.tone = !state ? "unknown" : !fresh() ? "warning" : state.online ? "ok" : "error";
+  $("driveDevice").setAttribute("aria-label","BASE 底盘" + chassis + "，设备连接");
+  $("radarToggle").dataset.tone = !state ? "unknown" : radarConnected ? "ok" : !fresh() || lidar?.status === "stale" ? "warning" : "error";
+  $("radarToggle").setAttribute("aria-label","LiDAR 雷达" + radar + "，查看详情");
   $("radarStatus").textContent = "雷达" + radar;
+  const imu = state?.imu;
+  const imuState = !state || !imu ? "unknown" : fresh() ? imu.status : "stale";
+  const imuLabel = {ready:"航向就绪", calibrating:"等待校准", stale:"数据过期", unavailable:"无数据"}[imuState] || "状态未知";
+  $("imuToggle").dataset.tone = {ready:"ok", calibrating:"warning", stale:"warning", unavailable:"error"}[imuState] || "unknown";
+  $("imuToggle").setAttribute("aria-label", "IMU " + imuLabel + "，查看详情");
+  $("imuStatus").textContent = "IMU " + imuLabel;
+  $("imuAxes").hidden = !["ready","calibrating"].includes(imuState) || !imu?.accel_g || !imu?.gyro_dps;
+  if (!$("imuAxes").hidden && $("imuDetails").open) {
+    $("imuAccel").textContent = imu.accel_g.map(v => v.toFixed(2)).join(" / ");
+    $("imuGyro").textContent = imu.gyro_dps.map(v => v.toFixed(2)).join(" / ");
+  }
   $("sectors").hidden = !fresh() || lidar?.status !== "live";
   if (!$("sectors").hidden) {
     for (const id of ["front","right","rear","left"]) {
@@ -361,14 +387,15 @@ $("setup").onsubmit = event => {
     if (first && (!$("mapsPage").hidden || !$("mappingPage").hidden)) subscribeToMap(true);
     receiveMap(next);
     lastStatus = performance.now();
-    if (!owned && focused && !document.hidden && landscape.matches && !$("livePage").hidden &&
+    if (!owned && supportsCollisionGuard() && focused && !document.hidden && landscape.matches && !$("livePage").hidden &&
         !document.querySelector("dialog[open]") && next.pilot_owner === false &&
         next.online && next.settled && !next.drive_busy && lastStatus >= nextClaimAt) {
       requested = true;
       nextClaimAt = lastStatus + 1200;
       send("pilot_claim");
     }
-    $("message").textContent = typeof next.pilot_owner === "boolean" ? next.notice || "" : "请更新树莓派服务以启用驾驶";
+    $("message").textContent = !livePage.hidden && !supportsCollisionGuard() ? "请更新树莓派服务以启用防碰撞驾驶" :
+      typeof next.pilot_owner === "boolean" ? next.notice || "" : "请更新树莓派服务以启用驾驶";
     if (next.notice && held) release();
     render();
   };

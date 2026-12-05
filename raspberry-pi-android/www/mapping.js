@@ -2,6 +2,7 @@
 "use strict";
 let mapRequest = "", savedMap = null, draftImage = null, renderedImage = null;
 let pendingImage = null, raster = null, selectedEntry = null, mapViewStarted = 0;
+let pendingMapStart = null, pickingPoint = false, pointSelection = null, pointTouch = null;
 
 function mapCommand(op, fields = {}) {
   if (socket?.readyState === WebSocket.OPEN) {
@@ -10,6 +11,12 @@ function mapCommand(op, fields = {}) {
 }
 
 function subscribeToMap(active) {
+  if (!active) {
+    pendingMapStart = null;
+    pickingPoint = false;
+    pointSelection = pointTouch = null;
+    $("namePoint").close();
+  }
   mapViewStarted = active ? performance.now() : 0;
   mapCommand("map_view", {active});
 }
@@ -21,7 +28,7 @@ function manualMapDriving() {
 
 const mapCanvas = $("mapCanvas");
 const mapTouches = new Map();
-let viewMode = "follow", mapKey = "", mapCamera = null;
+let viewMode = "fit", mapKey = "", mapCamera = null;
 
 function mapFrame() {
   const w = mapCanvas.clientWidth, h = mapCanvas.clientHeight;
@@ -51,6 +58,7 @@ function drawMap() {
   if (canvas.height !== height) canvas.height = height;
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, w, h);
   const frame = mapFrame(), scale = frame.scale;
   const {left, top, pose, cell_mm} = renderedImage;
@@ -68,7 +76,46 @@ function drawMap() {
   ctx.strokeStyle = "rgba(42,61,73,.15)";
   ctx.lineWidth = 1;
   ctx.stroke();
-  if (savedMap) return;
+  if (renderedImage.home) {
+    const [x, y, yaw] = renderedImage.home.pose;
+    ctx.save();
+    ctx.translate(originX + x*scale, originY - y*scale);
+    ctx.strokeStyle = "#07624d";
+    ctx.fillStyle = "#07624d";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 11, 0, 2*Math.PI);
+    ctx.stroke();
+    ctx.font = "bold 13px sans-serif";
+    ctx.strokeStyle = "white";
+    ctx.strokeText("Home", 13, -10);
+    ctx.fillText("Home", 13, -10);
+    ctx.rotate(-yaw);
+    ctx.beginPath();
+    ctx.moveTo(18, 0);
+    ctx.lineTo(10, -4);
+    ctx.lineTo(10, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  for (const point of renderedImage.points || []) {
+    const x = originX + point.x*scale, y = originY - point.y*scale;
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, 2*Math.PI);
+    ctx.fillStyle = "#126ca1";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "white";
+    ctx.stroke();
+    ctx.font = "bold 13px sans-serif";
+    ctx.strokeText(point.name, x + 8, y + 4);
+    ctx.fillText(point.name, x + 8, y + 4);
+  }
+  if (savedMap) {
+    if (!state?.mapping?.can_extend) return;
+    ctx.globalAlpha = .7;
+  }
   ctx.translate(originX + pose[0]*scale, originY - pose[1]*scale);
   ctx.rotate(-pose[2]);
   ctx.fillStyle = "#176dc1";
@@ -100,11 +147,14 @@ function touchGeometry() {
 }
 mapCanvas.onpointerdown = event => {
   if (!raster || mapTouches.size >= 2 || event.button !== 0) return;
+  pointTouch = pickingPoint && !mapTouches.size ? {x:event.clientX, y:event.clientY, id:event.pointerId} : null;
   mapCanvas.setPointerCapture(event.pointerId);
   mapTouches.set(event.pointerId, {x:event.clientX, y:event.clientY});
 };
 mapCanvas.onpointermove = event => {
   if (!mapTouches.has(event.pointerId) || !raster) return;
+  if (pointTouch && Math.hypot(event.clientX-pointTouch.x, event.clientY-pointTouch.y) > 6) pointTouch = null;
+  if (pointTouch) return;
   const prev = touchGeometry();
   mapTouches.set(event.pointerId, {x:event.clientX, y:event.clientY});
   const next = touchGeometry(), frame = mapFrame();
@@ -117,6 +167,17 @@ mapCanvas.onpointermove = event => {
   drawMap();
 };
 mapCanvas.onlostpointercapture = mapCanvas.onpointercancel = mapCanvas.onpointerup = event => {
+  if (event.type === "pointerup" && pickingPoint && pointTouch?.id === event.pointerId) {
+    const rect = mapCanvas.getBoundingClientRect(), frame = mapFrame();
+    const x = Math.round(frame.x + (event.clientX-rect.left-rect.width/2)/frame.scale);
+    const y = Math.round(frame.y - (event.clientY-rect.top-rect.height/2)/frame.scale);
+    pointSelection = {id:savedMap?.id || state.mapping.id, draft:!savedMap, x, y};
+    pickingPoint = false;
+    $("pointName").value = "";
+    $("namePoint").showModal();
+    $("pointName").focus();
+  }
+  pointTouch = null;
   mapTouches.delete(event.pointerId);
 };
 
@@ -133,19 +194,23 @@ function showRaster(image) {
   };
   next.src = "data:image/png;base64," + image.png;
 }
-new ResizeObserver(drawMap).observe($("mapCanvas"));
+const mapLayout = new ResizeObserver(drawMap);
+for (const control of [mapCanvas, $("mapActions").parentElement, $("mapTitle").parentElement, pad]) {
+  mapLayout.observe(control);
+}
 
-function requestMap(op) {
-  savedMap = null;
-  mapRequest = op;
-  mapCommand(op, {id:state?.mapping?.id});
+function requestMap(op, id = state?.mapping?.id, atHome = false) {
+  // Use the next ticket from this connection. A tap can arrive near the end of the last ticket's life.
+  pendingMapStart = {op, id, atHome, ticket:state?.ticket, until:performance.now() + 1000};
 }
 
 function clearMapConnection(wasConnected) {
   mapViewStarted = 0;
   mapRequest = "";
-  selectedEntry = null;
-  for (const id of ["mapOptions","nameMap","deleteMapSheet"]) $(id).close();
+  pendingMapStart = null;
+  selectedEntry = pointSelection = pointTouch = null;
+  pickingPoint = false;
+  for (const id of ["mapOptions","nameMap","namePoint","deleteMapSheet","discardDraftSheet"]) $(id).close();
   savedMap = draftImage = raster = renderedImage = pendingImage = null;
   mapKey = "";
   mapTouches.clear();
@@ -153,13 +218,14 @@ function clearMapConnection(wasConnected) {
   $("mapList").replaceChildren(element("p","连接小车后可查看地图","empty"));
   $("mapCanvas").width = $("mapCanvas").width;
   $("startManualMap").disabled = $("startAutoMap").disabled = true;
-  for (const id of ["continueMap","finishMap","saveMap","resumeMap","previewDraft"]) $(id).hidden = true;
+  for (const id of ["mapSpeedControl","extendMap","markPoint","continueMap","continueHome","finishMap","saveMap","discardMap","resumeMap","resumeHome","previewDraft"]) $(id).hidden = true;
   $("draftReason").textContent = $("mapReason").textContent = wasConnected ? "控制连接已断开" : "";
 }
 
 function receiveMap(next) {
   const m = next.mapping;
   if (!m) {
+    $("mapSpeedControl").hidden = true;
     if (!mapViewStarted) return;
     const waiting = performance.now() - mapViewStarted < 1200;
     const reason = waiting ? "正在读取建图状态…" : "当前车端服务未提供建图，请更新树莓派服务";
@@ -196,17 +262,22 @@ function receiveMap(next) {
       if (!$("mappingPage").hidden) page("maps");
     }
   }
+  if (next.saved_map && savedMap?.id === next.saved_map.id) savedMap = next.saved_map;
   if (next.saved_map && !$("mapsPage").hidden) {
     savedMap = next.saved_map;
     page("mapping");
   }
-  if (["map_manual", "map_auto", "map_resume"].includes(mapRequest) && (m.owner || m.phase === "preview")) {
+  if (["map_manual", "map_auto", "map_resume", "map_extend"].includes(mapRequest) && m.owner) {
+    savedMap = null;
     mapRequest = "";
     page("mapping");
   }
-  if (mapRequest === "map_save" && m.phase === "idle") {
+  const discardSheet = $("discardDraftSheet");
+  if (discardSheet.open && (!m.can_discard || discardSheet.dataset.draft !== m.id)) discardSheet.close();
+  if (!savedMap && !$("mappingPage").hidden && m.phase === "idle") {
     mapRequest = "";
-    draftImage = null;
+    draftImage = pendingImage = renderedImage = raster = null;
+    mapCanvas.width = mapCanvas.width;
     page("maps");
   }
   if (next.notice) mapRequest = "";
@@ -215,45 +286,109 @@ function receiveMap(next) {
   $("startAutoMap").disabled = $("startManualMap").disabled = !available || m.phase !== "idle";
   $("resumeMap").hidden = !paused;
   $("resumeMap").disabled = !available;
+  $("resumeHome").hidden = !paused || !m.has_home;
+  $("resumeHome").disabled = !available;
   $("previewDraft").hidden = !preview && !paused;
-  let reason = next.notice || m.reason;
-  if (!reason && m.phase === "idle") {
+  let reason = next.notice;
+  if (pendingMapStart && next.ticket !== pendingMapStart.ticket) {
+    const {op, id, atHome, until} = pendingMapStart;
+    pendingMapStart = null;
+    if (performance.now() <= until && !document.hidden && mapViewStarted && !socket?.bufferedAmount) {
+      mapRequest = op;
+      mapCommand(op, {id, at_home:atHome});
+    } else {
+      reason = "连接延迟，请重试";
+    }
+  }
+  if (!reason && (paused || preview || m.phase === "idle") && !available) {
     if (!next.online) reason = "底盘离线";
     else if (next.lidar?.status !== "live") reason = "等待实时雷达数据";
     else if (!next.settled) reason = "等待小车停稳";
-    else if (next.drive_busy) reason = "底盘控制被占用";
+    else reason = "底盘控制被占用";
   }
+  reason = reason || m.reason;
+  if (!reason && m.supports_home) {
+    if (m.phase === "idle" && !savedMap) reason = "把车停在好记的位置再开始，起点和朝向将记为 Home";
+    if (m.phase === "running" && !m.has_home) reason = "此图未记录可定位的 Home，暂停后可从停车处继续";
+  }
+
   $("draftReason").textContent = reason;
   if ($("mappingPage").hidden) return;
   $("mapTitle").textContent = savedMap ? savedMap.name : preview ? "地图草稿" : m.mode === "auto" ? "自动探索建图" : "手动遥控建图";
-  $("mapReason").textContent = !savedMap && paused && m.reason ? "已暂停 · " + m.reason : next.notice || (savedMap ? "" : m.reason);
+  $("mapReason").textContent = !savedMap && paused && reason ? "已暂停 · " + reason : savedMap ? next.notice || "" : reason;
+  $("mapSpeedControl").hidden = !!savedMap || !m.owner || m.mode !== "auto" || !Number.isInteger(m.speed_cap_mm_s);
+  if (!$("mapSpeedControl").hidden) $("mapSpeed").value = String(m.speed_cap_mm_s);
+  $("markPoint").hidden = !m.supports_points || !(savedMap || m.id && (m.owner || paused || preview));
+  $("markPoint").textContent = pickingPoint ? "取消标点" : "标点";
+  if (pickingPoint) $("mapReason").textContent = "点选地图上已探明的空地";
+  $("extendMap").hidden = !savedMap || !m.can_extend || m.phase !== "idle";
+  $("extendMap").disabled = !available;
   $("continueMap").textContent = preview && m.mode === "auto" ? "继续探索" : "继续建图";
-  $("continueMap").hidden = !!savedMap || !(paused || (preview && m.mode === "auto"));
+  $("continueMap").hidden = !!savedMap || !(paused || preview);
   $("continueMap").disabled = !available;
+  $("continueHome").hidden = savedMap ? !(m.supports_home && savedMap.image?.home && m.phase === "idle")
+                                     : !(m.has_home && (paused || preview));
+  $("continueHome").disabled = !available;
   $("finishMap").hidden = !!savedMap || (!m.owner && !paused);
   $("saveMap").hidden = !!savedMap || !preview;
+  $("discardMap").hidden = !!savedMap || !m.can_discard;
   pad.hidden = !manualMapDriving();
   const key = (savedMap ? "saved:" + savedMap.id : "draft:" + m.id);
   if (key !== mapKey) {
+    pickingPoint = false;
+    pointTouch = pointSelection = null;
+    $("namePoint").close();
     mapKey = key;
     mapTouches.clear();
     mapCamera = null;
-    setMapView(savedMap ? "fit" : "follow");
+    setMapView("fit");
+    drawMap();
   }
   showRaster(savedMap?.image || draftImage);
 }
 
+$("mapSpeed").onchange = () => mapCommand("map_speed", {id:state?.mapping?.id, speed_mm_s:Number($("mapSpeed").value)});
+$("markPoint").onclick = () => {
+  if (!raster) return;
+  if (!pickingPoint) {
+    mapCamera = mapFrame();
+    setMapView("free");
+  }
+  pickingPoint = !pickingPoint;
+  receiveMap(state);
+};
+$("pointForm").onsubmit = event => {
+  event.preventDefault();
+  const name = $("pointName").value.trim();
+  if (pointSelection && name) mapCommand("map_point", {...pointSelection, name});
+  $("namePoint").close();
+};
+$("extendMap").onclick = () => requestMap("map_extend", savedMap.id);
 $("startAutoMap").onclick = () => requestMap("map_auto");
 $("startManualMap").onclick = () => requestMap("map_manual");
 $("continueMap").onclick = $("resumeMap").onclick = () => requestMap("map_resume");
+$("resumeHome").onclick = () => requestMap("map_resume", state.mapping.id, true);
+$("continueHome").onclick = () => savedMap ? requestMap("map_extend", savedMap.id, true)
+                                           : requestMap("map_resume", state.mapping.id, true);
 $("previewDraft").onclick = () => {
   savedMap = null;
   page("mapping");
   receiveMap(state);
 };
 $("finishMap").onclick = () => {
+  pendingMapStart = null;
   release();
   mapCommand("map_finish", {id:state?.mapping?.id});
+};
+$("discardMap").onclick = () => {
+  const sheet = $("discardDraftSheet");
+  sheet.dataset.draft = state.mapping.id;
+  sheet.showModal();
+};
+$("confirmDiscardDraft").onclick = () => {
+  const sheet = $("discardDraftSheet");
+  requestMap("map_discard", sheet.dataset.draft);
+  sheet.close();
 };
 $("saveMap").onclick = () => {
   selectedEntry = null;

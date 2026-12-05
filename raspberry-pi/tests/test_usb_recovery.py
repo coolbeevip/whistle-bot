@@ -74,6 +74,21 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((neutral["left_dir"], neutral["right_dir"]), (0, 0))
         return port, drive, notices
 
+    def test_imu_status_tracks_samples_independently_of_wheel_calibration(self):
+        drive = Chassis(lambda *_: None)
+        drive.session = 1
+        packet = dict(driver_online=True, precision_ready=False, yaw_ready=False,
+                      imu=dict(t_ms=10, accel_g=[0, 0, 1], gyro_dps=[0, 0, 0]))
+        drive.dispatch(packet)
+        self.assertEqual(drive.imu_snapshot(drive.last_state)["status"], "calibrating")
+        drive.dispatch({**packet, "yaw_ready": True})
+        self.assertEqual(drive.imu_snapshot(drive.last_state)["status"], "ready")
+        self.assertEqual(drive.imu_snapshot(drive.imu_at + 1.1)["status"], "stale")
+        drive.dispatch(dict(driver_online=True, yaw_ready=True))
+        self.assertEqual(drive.imu_snapshot(drive.last_state)["status"], "unavailable")
+        drive.clear_session()
+        self.assertEqual(drive.imu_snapshot(drive.last_state)["status"], "unknown")
+
     async def test_new_windows_and_release_do_not_wait_for_manual_ack(self):
         port, drive, notices = await self.start_pilot()
         self.assertEqual(drive.press("app", "forward", DEFAULTS), "requested")
@@ -156,7 +171,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await task
 
-    async def test_odometry_polling_keeps_manual_control_windows_responsive(self):
+    async def test_streamed_odometry_keeps_manual_control_windows_responsive(self):
         port = MockPort()
         drive = Chassis(lambda *args: None)
         with patch.dict(os.environ, ROVER_SERIAL="mock"), patch("chassis.serial.Serial", return_value=port):
@@ -164,21 +179,25 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             try:
                 hello = await port.expect("hello")
                 port.reply(hello, ok=True, session=2, capabilities=["drive_low", "wheel_odom", "encoders"])
-                status = await port.expect("status")
-                port.reply(status, ok=True, driver_online=True, settled=True,
-                           wheel_odom={"x_mm": 0, "y_mm": 0, "yaw_rad": 0})
+                subscribe = await port.expect("subscribe")
+                self.assertEqual((subscribe["topic"], subscribe["hz"]), ("encoders", 4))
+                port.reply(subscribe, ok=True)
+                def telemetry(x):
+                    packet = dict(event="encoders", driver_online=True, settled=True,
+                                  wheel_odom=dict(x_mm=x, y_mm=0, yaw_rad=0))
+                    os.write(port.tx, json.dumps(packet).encode() + b"\n")
+                telemetry(0)
                 await asyncio.sleep(.02)
                 self.assertEqual(drive.odom, (0, 0, 0))
                 self.assertEqual(drive.reserve("app"), "")
                 claim = await port.expect("claim")
                 port.reply(claim, ok=True, lease=7, window=10)
                 port.reply(await port.expect("drive_low"), ok=True)
-                next_status = await port.expect("status")
+                await asyncio.sleep(.2)
                 os.write(port.tx, b'{"event":"control_window","lease":7,"window":11}\n')
                 neutral = await port.expect("drive_low")
                 self.assertEqual((neutral["window"], neutral["left_dir"], neutral["right_dir"]), (11, 0, 0))
-                port.reply(next_status, ok=True, driver_online=True, settled=True,
-                           wheel_odom={"x_mm": 20, "y_mm": 0, "yaw_rad": 0})
+                telemetry(20)
                 port.reply(neutral, ok=True)
                 await asyncio.sleep(.02)
                 self.assertEqual(drive.odom, (20, 0, 0))

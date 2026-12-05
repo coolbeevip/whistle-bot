@@ -63,7 +63,7 @@ async def simulation(app):
                                       left=sectors[3], ranges_mm=ranges)
             await asyncio.sleep(.05)
     worker = asyncio.create_task(tick())
-    mapper = asyncio.create_task(service.update_mapping())
+    mapper = asyncio.create_task(service.update_motion())
     yield
     worker.cancel()
     mapper.cancel()

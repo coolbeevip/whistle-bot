@@ -9,19 +9,23 @@
 <button type="button" id="swapView" aria-label="将雷达切到主画面" hidden></button>
 <div class="hud-top">
   <div class="sensor-tools">
-    <button id="driveDevice" class="sensor-icon" data-connected="false" aria-label="底盘离线，设备连接">
-      <img class="sensor-off" src="icons/car-off.svg" alt=""><img class="sensor-on" src="icons/car-on.svg" alt="">
-    </button>
-    <details id="radar"><summary id="radarToggle" class="sensor-icon" data-connected="false" aria-label="雷达未连接，查看详情">
-      <img class="sensor-off" src="icons/radar-off.svg" alt=""><img class="sensor-on" src="icons/radar-on.svg" alt="">
-    </summary><div class="radar-panel"><strong id="radarStatus">雷达未连接</strong><dl id="sectors" hidden></dl></div></details>
     <span id="roverBattery" role="img" aria-label="小车电量未知">
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <rect x="1.2" y="5" width="18.8" height="14" rx="2.3" fill="none" stroke="currentColor" stroke-width="2.4"/>
         <rect x="22" y="9" width="2" height="6" rx="1"/>
         <rect id="batteryFill" x="3.6" y="7.4" width="0" height="9.2" rx=".7"/>
       </svg>
     </span>
+    <button id="driveDevice" class="sensor-label" aria-label="BASE 底盘离线，设备连接">BASE</button>
+    <details id="radar" name="telemetry"><summary id="radarToggle" class="sensor-label" aria-label="LiDAR 雷达未连接，查看详情">LiDAR</summary>
+      <div class="radar-panel"><strong id="radarStatus">雷达未连接</strong><dl id="sectors" hidden></dl></div>
+    </details>
+    <details id="imuDetails" name="telemetry"><summary id="imuToggle" class="sensor-label" aria-label="IMU 状态未知，查看详情">IMU</summary>
+      <div class="radar-panel imu-panel"><strong id="imuStatus">IMU 状态未知</strong><dl id="imuAxes" hidden>
+        <dt>加速度 XYZ（g）</dt><dd id="imuAccel"></dd>
+        <dt>角速度 XYZ（°/s）</dt><dd id="imuGyro"></dd>
+      </dl></div>
+    </details>
   </div>
 </div>
 <p id="rotate" hidden>请横屏驾驶</p>
@@ -54,7 +58,7 @@
       <button id="startManualMap" class="mode-key" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>手动遥控建图</button>
       <button id="device" class="primary">设备</button>
       <p id="draftReason" role="status"></p>
-      <div class="draft-actions"><button id="resumeMap" hidden>继续建图</button><button id="previewDraft" hidden>预览草稿</button></div>
+      <div class="draft-actions"><button id="resumeMap" hidden>继续建图</button><button id="resumeHome" hidden>从 Home 继续</button><button id="previewDraft" hidden>预览草稿</button></div>
     </section>
     <section class="map-library" aria-labelledby="libraryTitle">
       <h2 id="libraryTitle">已保存地图</h2>
@@ -71,8 +75,15 @@
   </div>
   <div class="map-footer"><p id="mapReason" role="status"></p>
   <div id="mapActions">
+    <label id="mapSpeedControl" hidden>限速 <select id="mapSpeed" aria-label="建图限速">
+      <option value="100">10 cm/s</option><option value="120">12 cm/s</option><option value="150">15 cm/s</option>
+    </select></label>
+    <button id="markPoint" hidden>标点</button>
+    <button id="extendMap" hidden>从此图续建</button>
     <button id="continueMap" hidden>继续建图</button>
+    <button id="continueHome" hidden>从 Home 继续</button>
     <button id="finishMap" hidden>结束建图</button>
+    <button id="discardMap" hidden>不保存</button>
     <button id="saveMap" class="primary" hidden>保存地图</button>
   </div></div>
 </section>
@@ -84,6 +95,11 @@
 <dialog id="deleteMapSheet" aria-labelledby="deleteMapTitle">
   <h2 id="deleteMapTitle"></h2><div class="pair"><button class="close">取消</button><button id="confirmDeleteMap">确认删除</button></div>
 </dialog>
+<dialog id="discardDraftSheet" aria-labelledby="discardDraftTitle">
+  <h2 id="discardDraftTitle">丢弃本次建图草稿？</h2>
+  <div class="pair"><button class="close">取消</button><button id="confirmDiscardDraft">确认丢弃</button></div>
+</dialog>
+<dialog id="namePoint" aria-labelledby="pointLabel"><form id="pointForm"><label id="pointLabel" for="pointName">点位名称</label><input id="pointName" maxlength="32" required><div class="pair"><button type="button" class="close">取消</button><button class="primary">保存点位</button></div></form></dialog>
 <dialog id="nameMap" aria-labelledby="mapNameLabel"><form id="mapNameForm"><label for="mapName" id="mapNameLabel">地图名称</label><input id="mapName" required><div class="pair"><button type="button" class="close">取消</button><button class="primary">确认保存</button></div></form></dialog>
 <dialog id="menu" aria-labelledby="menuTitle"><button class="panel-handle close" aria-label="收起菜单"></button><div class="panel-content"><h2 id="menuTitle">菜单</h2><div class="menu-items"><button data-target="live">驾驶</button><button data-target="maps">地图</button><button data-target="plans">巡检</button><button data-target="reports">记录</button><button id="settingsDevice">设备</button></div></div></dialog>
 <section id="plansPage" class="workspace" hidden><header class="screen-head"><h1>巡检</h1></header><div class="screen-list"><p class="empty">暂无定时计划</p></div></section>
@@ -102,6 +118,10 @@
       </form>
       <p id="connectStatus" role="status"></p>
       <button id="disconnect" hidden>断开连接</button>
+      <label class="guard-setting" for="collisionGuard">驾驶防碰撞
+        <input id="collisionGuard" type="checkbox" role="switch" aria-describedby="guardHint" disabled>
+      </label>
+      <p id="guardHint" class="meta">连接设备后可设置</p>
       <div id="deviceDiscovery">
         <button id="search">搜索局域网</button><div id="results"></div>
         <section id="recentDevices" hidden><h3>最近连接</h3><div id="saved"></div></section>

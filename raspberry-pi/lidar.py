@@ -10,6 +10,17 @@ import time
 import serial
 
 
+# Distance from the scanner, including a speed-dependent allowance for reaction and braking.
+DRIVE_CLEARANCE_MM = 300
+DRIVE_LOOKAHEAD_S = .5
+DRIVE_SCAN_MAX_AGE_S = .35
+
+# Vehicle-relative 2° bins, including one bin either side of the measured mast echo.
+CAMERA_MAST_BINS = frozenset(range(84, 88))
+# The mast returns at 174–179 mm. A distinctly closer return can be an obstacle.
+CAMERA_MAST_NEAR_MM = 160
+
+
 def packets(buffer):
     """Consume complete checksummed X3 Pro packets, keeping a partial tail."""
     while len(buffer) >= 10:
@@ -42,9 +53,10 @@ def packets(buffer):
 class ScanDecoder:
     """Accumulate sector minima between successive revolution markers."""
 
-    def __init__(self, yaw_deg=0):
+    def __init__(self, yaw_deg=0, mast_bins=()):
         # Clockwise bearing of the sensor's zero ray relative to the vehicle nose.
         self.yaw_deg = yaw_deg
+        self.mast_bins = mast_bins
         self.buffer = bytearray()
         self.sectors = None
         self.ranges = None
@@ -69,6 +81,8 @@ class ScanDecoder:
                     correction = math.degrees(math.atan(21.8 * (1 / mm - 1 / 155.3)))
                     angle = first + index * step + correction + self.yaw_deg
                     bin_index = int((angle + 1) % 360 // 2)
+                    if bin_index in self.mast_bins and mm >= CAMERA_MAST_NEAR_MM:
+                        continue
                     previous = self.ranges[bin_index]
                     if not previous or mm < previous:
                         self.ranges[bin_index] = round(mm)
@@ -79,9 +93,11 @@ class ScanDecoder:
 
 class Lidar:
     def __init__(self):
+        self.mast_bins = CAMERA_MAST_BINS if os.environ.get("ROVER_LIDAR_CAMERA_MAST") == "1" else ()
         self.sectors = None
         self.ranges = None
         self.sample_at = 0.0
+        self.scan_started_at = 0.0
 
     async def run(self):
         path = os.environ.get("ROVER_LIDAR_SERIAL")
@@ -97,16 +113,16 @@ class Lidar:
                 port.dtr = port.rts = False
                 port.open()
                 with port:
-                    decoder = ScanDecoder(yaw_deg)
+                    decoder = ScanDecoder(yaw_deg, self.mast_bins)
                     while True:
                         for sectors, ranges in decoder.feed(port.read(4096)):
-                            self.publish(**sectors, ranges_mm=ranges)
+                            self.publish(**sectors, ranges_mm=ranges, scan_started_at=decoder.started)
                         await asyncio.sleep(.025)
             except OSError as exc:
                 logging.debug("Lidar serial unavailable: %s", exc)
                 await asyncio.sleep(1)
 
-    def publish(self, *, front, right, rear, left, ranges_mm=None):
+    def publish(self, *, front, right, rear, left, ranges_mm=None, scan_started_at=None):
         """Nearest distance in millimetres per sector; None means no valid return."""
         sample = dict(front=front, right=right, rear=rear, left=left)
         for distance in sample.values():
@@ -116,6 +132,7 @@ class Lidar:
         self.sectors = sample
         self.ranges = ranges_mm
         self.sample_at = time.monotonic()
+        self.scan_started_at = self.sample_at if scan_started_at is None else scan_started_at
 
     def snapshot(self, now):
         if self.sectors is None:
@@ -126,3 +143,20 @@ class Lidar:
         if self.ranges is not None:
             snapshot["ranges_mm"] = self.ranges.copy()
         return snapshot
+
+    def drive_block_reason(self, direction, speed_mm_s, now):
+        if self.sectors is None or now - self.scan_started_at > DRIVE_SCAN_MAX_AGE_S:
+            return "防碰撞：等待新的雷达扫描"
+        if direction == "forward":
+            sectors, area = ("front",), "前方"
+        elif direction == "reverse":
+            sectors, area = ("rear",), "后方"
+        else:  # Both ends of a differential-drive chassis sweep outwards during a pivot.
+            sectors, area = ("front", "right", "rear", "left"), "转向范围"
+        limit = DRIVE_CLEARANCE_MM + DRIVE_LOOKAHEAD_S * speed_mm_s
+        distances = [self.sectors[s] for s in sectors]
+        if any(mm is not None and mm <= limit for mm in distances):
+            return "防碰撞：" + area + "有障碍物"
+        if None in distances:
+            return "防碰撞：" + area + "缺少雷达测距"
+        return ""

@@ -137,7 +137,7 @@
 | `action_target_mm` 或 `action_target_deg`、`action_yaw_deg` | 动作目标；陀螺仪动作另有相对起点的实测航向。左右轮目标和进度为 `left_goal_mm`、`right_goal_mm`、`left_progress_mm`、`right_progress_mm`。 |
 | `brake_yaw_deg`、`brake_rate_dps`、`coast_deg`、`brake_to_confirmed_rest_ms` | 指定动作查询时可用的制动诊断。开始制动后有前两项，确认静止后可有后两项。 |
 | `calibrating`、`cal_revision`、`calibration`、`saved_calibration` | 标定会话状态、已保存修订号及参数对象。对象含 `revision`、`mapped`、映射步骤中的五个字段、`left_mm_tick`、`right_mm_tick`（mm/tick）、`track_mm`、`checks`（位 0 距离，位 1 转角）。 |
-| `imu`、`wheel_odom` | 可选对象。`imu` 提供采样时间 `t_ms`、XYZ 三轴数组 `accel_g`、`gyro_dps` 和航向有效时的 `yaw_rate_dps`。`wheel_odom` 有效且反馈新鲜时提供 `t_ms`、`x_mm`、`y_mm`、`yaw_rad`。 |
+| `imu`、`wheel_odom` | 可选对象。`imu` 提供采样时间 `t_ms`、XYZ 三轴数组 `accel_g`、`gyro_dps` 和航向有效时的 `yaw_rate_dps`。`wheel_odom` 有效且反馈新鲜时提供 `t_ms`、`x_mm`、`y_mm`、`yaw_rad`。新版固件还提供 `frame`，每次里程计坐标归零时递增。树莓派结合 `boot_id`、`cal_revision` 和 `frame` 判断暂停的草稿能否跨 USB 重连续建。 |
 | `battery_valid`、`battery_v`、`battery_percent`、`battery_low` | 后三项仅在电池数据新鲜时出现。 |
 | `lidar_required`、`lidar_valid` | 配置了雷达或要求雷达联锁时出现。 |
 | `max_wake_us`、`max_loop_us`、`overruns` | 控制任务最大唤醒延迟、最大循环耗时（微秒）和超时计数。 |
