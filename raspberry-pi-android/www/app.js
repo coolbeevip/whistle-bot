@@ -140,7 +140,8 @@ function render() {
   const validBattery = Number.isInteger(percent) && percent >= 0 && percent <= 100;
   const batteryText = validBattery ? percent + "%" : "—";
   $("batteryValue").textContent = batteryText;
-  $("batteryFill").setAttribute("width", validBattery ? 38.6 * percent / 100 : 0);
+  $("batteryFill").setAttribute("width", validBattery ? 14 * percent / 100 : 0);
+  $("roverBattery").dataset.known = String(validBattery);
   $("roverBattery").setAttribute("aria-label", validBattery ? "小车电量 " + batteryText : "小车电量未知");
   const chassis = !state?.online ? "离线" : !fresh() ? "信号延迟" :
     state.drive_busy ? (held ? "行驶中" : "占用中") : "就绪";
