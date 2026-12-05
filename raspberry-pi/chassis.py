@@ -3,14 +3,25 @@
 import asyncio
 import contextlib
 import json
+import logging
 import math
 import os
+import re
 import time
 import uuid
 
 import serial
 from serial.tools import list_ports
 
+logger = logging.getLogger(__name__)
+# Log only reset evidence. Other serial messages can contain Wi-Fi credentials.
+RESET_TEXT = re.compile(
+    rb"rst:0x[0-9a-f]+(?:\s*\([a-z0-9_ -]{1,48}\))?"
+    rb"|brownout detector was triggered|Task watchdog got triggered|Interrupt wdt timeout on CPU[0-9]+"
+    rb"|Guru Meditation Error: Core\s+[0-9]+ panic'ed\s*\([a-z0-9 _:-]{1,80}\)"
+    rb"|Backtrace:(?:\s+0x[0-9a-f]+:0x[0-9a-f]+){1,24}",
+    re.IGNORECASE,
+)
 
 DIRECTIONS = {"forward": (1, 1), "reverse": (-1, -1), "left": (-1, 1), "right": (1, -1)}
 
@@ -21,12 +32,19 @@ TURN_MM_S = {"slow": 60, "normal": 100, "fast": 160}
 DEFAULTS = {"speed_mm_s": 200, "turn": "normal", "acceleration": "smooth"}
 
 
+class SessionLost(Exception):
+    """The USB device is still open but the ESP32 protocol session must be renewed."""
+
+
 class Chassis:
     def __init__(self, notify):
         self.notify = notify
         self.port = None
+        self.port_failed = False
         self.session = self.lease = self.window = self.seq = 0
         self.online = False
+        self.boot_id = None
+        self.last_stop_reason = None
         self.min_ticks, self.max_ticks = 150, 9000
         self.calibrated = False
         self.manual_max = 0
@@ -35,6 +53,10 @@ class Chassis:
         self.distance_action_ready = False
         self.command = None
         self.pending = {}
+        self.manual_pending = {}
+        self.last_manual = None
+        self.manual_failure = None
+        self.window_received_at = 0
         self.buffer = bytearray()
         self.hold = None
         self.operator = None
@@ -54,7 +76,7 @@ class Chassis:
 
     def motion_command(self, direction, settings):
         left, right = DIRECTIONS[direction]
-        speed = (TURN_MM_S[settings["turn"]] if left != right else settings["speed_mm_s"])
+        speed = (settings.get("turn_mm_s", TURN_MM_S[settings["turn"]]) if left != right else settings["speed_mm_s"])
         speed = min(speed, self.speed_limit)
         acceleration = settings["acceleration"]
         if self.calibrated:
@@ -152,12 +174,29 @@ class Chassis:
                 try:
                     msg = json.loads(raw)
                 except (ValueError, UnicodeDecodeError):
+                    marker = RESET_TEXT.search(raw)
+                    if marker:
+                        logger.warning("ESP32 serial: %s", marker[0].decode("ascii"))
                     continue
                 if not isinstance(msg, dict):
                     continue
+                boot_id = msg.get("boot_id")
+                if type(boot_id) is int and boot_id != self.boot_id:
+                    logger.warning("ESP32 boot_id=%s previous=%s", boot_id, self.boot_id)
+                    self.boot_id = boot_id
+                    self.last_stop_reason = None
+                reason = msg.get("reason")
+                if isinstance(reason, str) and reason != self.last_stop_reason:
+                    self.last_stop_reason = reason
+                    if reason in ("timeout", "deadline", "feedback_lost", "disconnect", "imu_lost"):
+                        logger.warning("ESP32 stop=%s boot_id=%s", reason, self.boot_id)
                 if msg.get("event") == "control_window" and msg["lease"] == self.lease:
                     self.window = msg["window"]
-                if "driver_online" in msg:
+                    self.window_received_at = time.monotonic()
+                    self.wake.set()
+                if msg.get("id") in self.manual_pending:
+                    self.manual_reply(msg)
+                if self.session and "driver_online" in msg:
                     if "manual_max_mm_s" in msg:
                         self.manual_max = int(msg["manual_max_mm_s"])
                         self.calibrated = bool(msg.get("distance_ready")) and self.manual_max > 0
@@ -176,36 +215,76 @@ class Chassis:
                 self.buffer.clear()
         except (OSError, serial.SerialException):
             asyncio.get_running_loop().remove_reader(self.port.fileno())
+            self.port_failed = True
             self.online = False
             for f in self.pending.values():
                 if not f.done():
                     f.set_exception(ConnectionError("USB disconnected"))
             self.wake.set()
 
-    async def call(self, op, **fields):
+    def send_request(self, op, **fields):
+        if self.port_failed:
+            raise ConnectionError("USB disconnected")
         self.seq += 1
-        seq = self.seq
-        packet = dict(v=1, id=seq, session=self.session, op=op, **fields)
+        packet = dict(v=1, id=self.seq, session=self.session, op=op, **fields)
         if self.lease:
             packet.update(lease=self.lease, window=self.window)
+        self.port.write(json.dumps(packet).encode() + b"\n")
+        return self.seq
+
+    async def call(self, op, **fields):
+        seq = self.send_request(op, **fields)
         future = asyncio.get_running_loop().create_future()
         self.pending[seq] = future
         try:
-            self.port.write(json.dumps(packet).encode() + b"\n")
             reply = await asyncio.wait_for(future, .45)
+        except asyncio.TimeoutError as exc:
+            raise SessionLost(f"{op} reply timed out") from exc
         finally:
             self.pending.pop(seq, None)
+        if reply.get("error") == "SESSION":
+            raise SessionLost(f"{op} rejected: SESSION")
         return reply
 
+    def reset_manual(self):
+        self.manual_pending.clear()
+        self.last_manual = self.manual_failure = None
+
+    def send_manual(self, target):
+        if time.monotonic() - self.window_received_at >= .45:
+            raise SessionLost("manual control window timed out")
+        if self.manual_pending:
+            oldest = next(iter(self.manual_pending.values()))
+            if time.monotonic() - oldest[2] >= .45:
+                raise SessionLost("manual drive reply timed out")
+        if self.last_manual == (self.window, target) or (target and len(self.manual_pending) >= 5):
+            return
+        command = self.command if target else dict(op="drive_low", left_dir=0, right_dir=0)
+        seq = self.send_request(**command)
+        self.manual_pending[seq] = (self.window, target, time.monotonic())
+        self.last_manual = (self.window, target)
+
+    def manual_reply(self, msg):
+        seq = msg["id"]
+        window, target, _ = self.manual_pending[seq]
+        # UART replies are ordered. A later reply also retires an earlier missing ack.
+        for previous in list(self.manual_pending):
+            if previous <= seq:
+                del self.manual_pending[previous]
+        error = msg.get("error")
+        if msg.get("ok"):
+            if target and self.hold is target and getattr(self, "acknowledged", None) is not target:
+                self.notify(target, "drive_ack")
+                self.acknowledged = target
+        elif error == "STALE_WINDOW":
+            if self.window == window and msg.get("lease") == self.lease and msg.get("window"):
+                self.window = msg["window"]
+        else:
+            self.manual_failure = error or "Drive refused"
+        self.wake.set()
+
     async def connected(self):
-        boot_deadline = time.monotonic() + 5
-        while True:
-            try:
-                hello = await self.call("hello")
-                break
-            except asyncio.TimeoutError:
-                if time.monotonic() >= boot_deadline:
-                    raise
+        hello = await self.call("hello")
         self.session = hello["session"]
         if "drive_low" not in hello.get("capabilities", []):
             raise ValueError("Unsupported controller")
@@ -215,68 +294,81 @@ class Chassis:
         self.min_ticks = int(hello.get("basic_ticks_min", 150))
         self.max_ticks = int(hello.get("basic_ticks_max", 9000))
         self.last_state = time.monotonic()
-        active = None
-        lease_operator = None
+        lease_holder = lease_mode = None
         while True:
             self.wake.clear()
+            if self.port_failed:
+                raise ConnectionError("USB disconnected")
+            if self.manual_failure:
+                raise SessionLost(f"manual drive rejected: {self.manual_failure}")
             if self.hold and time.monotonic() >= self.deadline:
                 self.notify(self.hold, "hold_timeout")
                 self.hold = None
             if self.operator and (not self.online or time.monotonic() >= self.operator_deadline):
                 self.leave(self.operator)
-            if self.lease and (lease_operator != self.operator or
-                               (not lease_operator and self.hold is not active)):
-                await self.call("release")
-                self.lease = self.window = 0
-                active = lease_operator = None
+            target = self.hold
             operator = self.operator
-            if operator and not self.lease:
-                reply = await self.call("claim")
+            holder = operator or target
+            mode = "precision" if target and target[1] == "precision" else "manual_pad"
+            if self.lease and (holder is not lease_holder or mode != lease_mode):
+                self.reset_manual()
+                released = await self.call("release")
+                if not released.get("ok"):
+                    self.manual_failure = released.get("error", "release rejected")
+                    raise SessionLost(f"release rejected: {self.manual_failure}")
+                self.lease = self.window = 0
+                lease_holder = lease_mode = None
+                continue  # Recheck the input and its deadline after awaiting the device.
+            if holder and not self.lease:
+                reply = await self.call("claim", **{mode: True})
                 if reply.get("ok"):
                     self.lease, self.window = reply["lease"], reply["window"]
-                    lease_operator = operator
-                    self.operator_ready = self.operator == operator
+                    self.window_received_at = time.monotonic()
+                    lease_holder, lease_mode = holder, mode
+                    self.operator_ready = operator is not None and self.operator == operator
+                elif operator and self.operator_ready and reply.get("error") in ("BUSY", "NOT_READY") and reply.get("owner") == "free":
+                    # Switching modes may need to wait for the previous action to settle.
+                    await asyncio.sleep(.05)
                 else:
-                    self.notify((operator, "session"), reply.get("error", "底盘拒绝驾驶"))
-                    self.leave(operator)
+                    self.notify(target or (operator, "session"), reply.get("error", "底盘拒绝驾驶"))
+                    if operator:
+                        self.leave(operator)
+                    elif self.hold is target:
+                        self.hold = None
                 continue
-            if operator and not self.hold:
-                reply = await self.call("drive_low", left_dir=0, right_dir=0)
-                if not reply.get("ok") and reply.get("error") != "STALE_WINDOW":
-                    self.leave(operator)
-                elif reply.get("error") == "STALE_WINDOW":
-                    self.window = reply.get("window", self.window)
-            elif self.hold:
-                target = self.hold
-                if not self.lease:
-                    reply = await self.call("claim")
-                    if reply.get("ok"):
-                        self.lease, self.window = reply["lease"], reply["window"]
-                        active = target
-                else:
-                    reply = {"ok": True}
-                if reply.get("ok") and self.hold is target and time.monotonic() < self.deadline:
-                    if target[1] == "precision":
-                        reply = await self.precision_step(target)
-                    else:
-                        reply = await self.call(**self.command)
-                    if reply.get("error") == "STALE_WINDOW" and reply.get("lease") == self.lease:
-                        self.window = reply["window"]
-                        continue
-                    if reply.get("ok") and getattr(self, "acknowledged", None) is not target:
-                        self.notify(target, "drive_ack")
-                        self.acknowledged = target
+            if self.lease and lease_mode == "manual_pad":
+                self.send_manual(target)
+            elif self.lease and target:
+                reply = await self.precision_step(target)
+                if reply.get("error") == "STALE_WINDOW" and reply.get("lease") == self.lease:
+                    self.window = reply["window"]
+                    continue
+                if reply.get("ok") and self.hold is target and getattr(self, "acknowledged", None) is not target:
+                    self.notify(target, "drive_ack")
+                    self.acknowledged = target
                 if not reply.get("ok"):
                     self.notify(target, reply.get("error", "Drive refused"))
                     if self.hold is target:
                         self.hold = None
                     continue
-            elif time.monotonic() - self.last_state > .65:
+            elif time.monotonic() - self.last_state > (1.5 if "encoders" in self.precision_ops else .65):
                 reply = await self.call("status")
                 if not reply.get("ok"):
-                    raise ConnectionError("Controller restarted")
+                    raise SessionLost("status rejected")
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self.wake.wait(), .075)
+
+    def clear_session(self):
+        lost = self.manual_failure
+        self.reset_manual()
+        if self.hold or self.operator:
+            message = "驾驶权已失效，请松开后重新操作" if lost == "NOT_OWNER" else "底盘连接中断，请松开后重新操作"
+            self.notify(self.hold or (self.operator, "session"), message)
+        self.hold = self.command = self.operator = self.acknowledged = None
+        self.operator_ready = self.online = self.calibrated = self.settled = False
+        self.battery_percent = None
+        self.buffer.clear()
+        self.session = self.lease = self.window = 0
 
     async def run(self):
         while True:
@@ -289,21 +381,23 @@ class Chassis:
                     port.dtr = port.rts = False
                     port.open()
                     self.port = port
+                    self.port_failed = False
                     asyncio.get_running_loop().add_reader(port.fileno(), self.read)
-                    await self.connected()
-            except (OSError, ValueError, KeyError, asyncio.TimeoutError, serial.SerialException):
-                pass
+                    while True:
+                        try:
+                            await self.connected()
+                        except (SessionLost, ValueError, KeyError) as exc:
+                            # Reopening the CP2102N can pulse EN. A fresh hello on
+                            # the same port stops the old session without a board reset.
+                            self.clear_session()
+                            logger.warning("ESP32 re-handshake on open USB port: %s", exc)
+                            await asyncio.sleep(.1)
+            except (OSError, serial.SerialException) as exc:
+                logger.warning("ESP32 USB I/O error: %s", exc)
             finally:
                 if self.port:
                     asyncio.get_running_loop().remove_reader(self.port.fileno())
                     self.port.close()
-                if self.hold:
-                    self.notify(self.hold, "USB disconnected")
-                self.operator = None
-                self.operator_ready = False
-                self.port = self.hold = None
-                self.battery_percent = None
-                self.online = self.calibrated = False
-                self.buffer.clear()
-                self.session = self.lease = self.window = 0
+                self.port = None
+                self.clear_session()
             await asyncio.sleep(1)
