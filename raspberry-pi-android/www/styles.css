@@ -60,12 +60,11 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
 .hud-title small {color:#eef6ff}
 .hud-title h1 {font-size:20px;line-height:1.15;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sensor-tools {display:flex}
-#roverBattery {display:flex;align-items:center;margin-left:4px;height:44px;color:#e2f0fb;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
-#roverBattery svg {width:48px;height:22px}
+#roverBattery {display:flex;align-items:center;justify-content:center;width:44px;height:44px;color:#e2f0fb;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
 .sensor-icon {position:relative;display:grid;place-items:center;width:44px;height:44px;padding:0;color:#e2f0fb;background:transparent;list-style:none}
 .sensor-icon::-webkit-details-marker {display:none}
 .sensor-icon svg {width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.sensor-icon img {width:22px;height:22px}
+#roverBattery svg,.sensor-icon img {width:22px;height:22px}
 .sensor-icon[data-connected=false] .sensor-on,.sensor-icon[data-connected=true] .sensor-off {display:none}
 #radar {position:relative}
 #lidarScan {
