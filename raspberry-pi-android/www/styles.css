@@ -69,12 +69,31 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
 .sensor-icon img {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
 .sensor-icon[data-connected=false] .sensor-on,.sensor-icon[data-connected=true] .sensor-off {display:none}
 #radar {position:relative}
-#lidarScan {
+#lidarScan,#swapView,#livePage.radar-main #driveCamera {
   position:absolute;top:max(12px,env(safe-area-inset-top));right:var(--inset-x);
-  width:var(--scan-size);height:auto;pointer-events:none;
+  width:var(--scan-size);height:var(--scan-size);
+}
+#lidarScan {
+  pointer-events:none;
   border:1px solid #afcdd755;border-radius:12px;background:rgba(9,27,38,.90);
 }
-#lidarScan:not([hidden]) + .hud-top {right:calc(var(--inset-x) + var(--scan-size) + 8px)}
+#swapView {
+  z-index:2;padding:0;border:0;border-radius:12px;background:transparent;color:white;
+  font:500 12px/1.3 sans-serif;touch-action:manipulation;
+}
+#swapView:focus-visible {outline:2px solid white}
+#livePage.radar-main #lidarScan {
+  inset:0;width:100%;height:100%;object-fit:contain;border:0;border-radius:0;background:#091b26;
+}
+#livePage.radar-main #driveCamera,#livePage.radar-main #swapView {
+  left:auto;bottom:auto;height:calc(var(--scan-size) * 9 / 16);
+}
+#livePage.radar-main #driveCamera {
+  z-index:1;overflow:hidden;border:1px solid #afcdd755;border-radius:12px;
+}
+#livePage.radar-main #swapView:not(:empty) {background:#142737}
+#livePage.radar-main #cameraState,#livePage.radar-main #frameWarning {display:none}
+#swapView:not([hidden]) + .hud-top {right:calc(var(--inset-x) + var(--scan-size) + 8px)}
 .radar-panel {position:absolute;left:0;top:100%;width:150px;padding:12px;margin-top:4px;background:var(--hud);border-radius:10px;font-size:14px}
 #livePage #pad {
   display:grid;position:absolute;left:var(--inset-x);bottom:var(--inset-y);margin:0;

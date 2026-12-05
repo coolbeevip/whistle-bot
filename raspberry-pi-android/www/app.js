@@ -36,14 +36,31 @@ function fresh() {
   return state && performance.now() - lastStatus < 300;
 }
 
-let drawnRanges;
+let drawnRanges, preferRadar = false;
+const livePage = $("livePage");
+const swapView = $("swapView");
+swapView.onclick = () => {
+  preferRadar = !preferRadar;
+  render();
+};
 function renderScan(ranges) {
   const canvas = $("lidarScan");
   canvas.hidden = !Array.isArray(ranges) || ranges.length !== 180;
-  if (canvas.hidden || drawnRanges === ranges) return;
+  swapView.hidden = canvas.hidden;
+  if (state?.lidar?.status !== "live") preferRadar = false;
+  const radarMain = preferRadar && !canvas.hidden;
+  livePage.classList.toggle("radar-main", radarMain);
+  if (canvas.hidden) return;
+  swapView.setAttribute("aria-label", radarMain ? "将摄像头切到主画面" : "将雷达切到主画面");
+  const hint = radarMain && performance.now() >= frameUntil ? "摄像头暂无画面" : "";
+  if (swapView.textContent !== hint) swapView.textContent = hint;
+
+  const size = radarMain ? Math.max(320, Math.round(Math.min(innerWidth, innerHeight) * devicePixelRatio)) : 320;
+  if (drawnRanges === ranges && canvas.width === size) return;
+  if (canvas.width !== size) canvas.width = canvas.height = size;
   drawnRanges = ranges;
   const ctx = canvas.getContext("2d");
-  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.setTransform(size / 160, 0, 0, size / 160, 0, 0);
   ctx.clearRect(0, 0, 160, 160);
   const center = 80, radius = 65;
   ctx.strokeStyle = "#53727d";

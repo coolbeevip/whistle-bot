@@ -45,6 +45,16 @@ test("watch, reserve, steer without camera frames and reopen a patrol report", {
   await connect(page);
   const scan = page.locator("#lidarScan");
   await scan.waitFor();
+  const miniScan = await scan.boundingBox();
+  await page.getByRole("button", {name:"将雷达切到主画面"}).click();
+  const mainScan = await scan.boundingBox();
+  const miniCamera = await page.locator("#driveCamera #view img").boundingBox();
+  assert.ok(mainScan.width >= 840 && mainScan.height >= 385);
+  // The camera image sits inside a one-pixel frame.
+  assert.ok(Math.abs(miniCamera.x - miniScan.x) <= 1 && Math.abs(miniCamera.width - miniScan.width) <= 2);
+  assert.ok(miniCamera.height < miniCamera.width);
+  await page.getByRole("button", {name:"将摄像头切到主画面"}).click();
+  assert.deepEqual(await scan.boundingBox(), miniScan);
   assert.ok(await scan.evaluate(canvas => {
     const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
     for (let i = 0; i < pixels.length; i += 4) {
