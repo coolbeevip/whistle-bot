@@ -162,8 +162,14 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.waitForFunction(() => {
     const canvas = document.getElementById("mapCanvas");
     const {data} = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    let free = false, softenedEdge = false;
     for (let i = 0; i < data.length; i += 4) {
-      if (data[i] === 240 && data[i + 3] === 255) return true;
+      if (data[i + 3] !== 255 || data[i] !== data[i+1] || data[i] !== data[i+2]) continue;
+      const gray = data[i];
+      if (gray === 240) free = true;
+      // The input contains only 45, 166, and 240. Intermediate grays come from resampling.
+      if (gray > 60 && gray < 150) softenedEdge = true;
+      if (free && softenedEdge) return true;
     }
     return false;
   });

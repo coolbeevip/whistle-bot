@@ -55,7 +55,8 @@ function drawMap() {
   const frame = mapFrame(), scale = frame.scale;
   const {left, top, pose, cell_mm} = renderedImage;
   const originX = w/2 - frame.x*scale, originY = h/2 + frame.y*scale;
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(raster, originX + (left-.5)*scale, originY - (top+.5)*scale,
     raster.width * scale, raster.height * scale);
   // Metre grid aligned to the vehicle's odometry frame.
