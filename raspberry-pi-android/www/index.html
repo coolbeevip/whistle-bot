@@ -63,16 +63,18 @@
   </div>
 </section>
 <section id="mappingPage" class="workspace" hidden>
-  <header class="screen-head"><h1 id="mapTitle"></h1>
-    <div class="map-legend" aria-label="地图图例"><span>未知</span><span>空地</span><span>障碍</span></div>
-  </header>
   <canvas id="mapCanvas" role="img" aria-label="实时地图"></canvas>
-  <p id="mapReason" role="status"></p>
+  <header class="screen-head"><h1 id="mapTitle"></h1></header>
+  <div class="map-display-tools">
+    <div class="map-legend" aria-label="地图图例"><span>未知</span><span>空地</span><span>障碍</span></div>
+    <button id="mapOverview" disabled>全图</button>
+  </div>
+  <div class="map-footer"><p id="mapReason" role="status"></p>
   <div id="mapActions">
     <button id="continueMap" hidden>继续建图</button>
     <button id="finishMap" hidden>结束建图</button>
     <button id="saveMap" class="primary" hidden>保存地图</button>
-  </div>
+  </div></div>
 </section>
 <dialog id="mapOptions" aria-labelledby="mapOptionsTitle">
   <h2 id="mapOptionsTitle"></h2><div class="menu-items">

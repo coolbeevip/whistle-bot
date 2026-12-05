@@ -248,24 +248,39 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
 }
 .map-row .report-row {flex:1;min-width:0;border:0}
 .map-row > :last-child {margin:3px 0}
-#mappingPage {gap:0;background:#091b26}
-#mapCanvas {display:block;flex:1;min-height:0;width:100%}
-#mappingPage:has(#pad:not([hidden])) #mapCanvas {
-  align-self:flex-end;width:calc(100% - 3 * clamp(48px,14vh,68px) - 16px);
+#mappingPage {display:block;padding:0;background:#a6a6a6;isolation:isolate}
+#mapCanvas {position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#mappingPage .screen-head,.map-display-tools,.map-footer {position:absolute}
+#mappingPage .screen-head {
+  top:var(--top);left:var(--inset-x);max-width:calc(100% - var(--inset-x) - 230px);
+  gap:8px;padding:0 10px;background:var(--hud);border-radius:10px;
 }
-.map-legend {margin-left:auto;display:flex;gap:12px;font-size:13px;color:var(--muted)}
+#mappingPage .screen-head h1 {font-size:17px;padding-left:8px}
+.map-display-tools {
+  top:var(--top);right:var(--inset-x);display:flex;align-items:center;gap:4px;
+  padding-left:10px;border-radius:10px;background:var(--hud);
+}
+.map-legend {display:flex;gap:8px;font-size:12px;color:var(--ink)}
+#mapOverview {min-width:52px;background:transparent;border:0;border-left:1px solid var(--line);border-radius:0 10px 10px 0;padding:4px 10px}
 .map-legend span {display:flex;align-items:center;gap:5px;white-space:nowrap}
 .map-legend span::before {content:"";width:10px;height:10px;border:1px solid #8193a0;border-radius:2px;background:#a6a6a6}
 .map-legend span:nth-child(2)::before {background:#f0f0f0}
 .map-legend span:nth-child(3)::before {background:#2d2d2d}
-#mapReason:not(:empty) {order:1;align-self:flex-end;max-width:65%;font-size:14px;overflow-wrap:anywhere}
-#mapActions {order:2;display:flex;align-self:flex-end;gap:8px}
-#mapActions:has(button:not([hidden])) {margin-top:4px}
+.map-footer {
+  bottom:var(--inset-y);right:var(--inset-x);display:grid;justify-items:end;gap:5px;
+  max-width:60%;pointer-events:none;
+}
+#mapReason:empty {display:none}
+#mapReason:not(:empty) {padding:4px 9px;border-radius:7px;background:var(--hud);font-size:13px;overflow-wrap:anywhere}
+#mapActions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;pointer-events:auto}
+#mapActions button:not(.primary),#mappingPage #pad button {background:var(--hud)}
+#mappingPage #pad button.is-held {background:#336e9d}
+body:has(#mappingPage:not([hidden])) #message {display:none}
 @media (orientation:portrait) {
   .map-columns {display:flex;flex-direction:column;overflow:auto}
   .map-library,.map-modes {flex:none;overflow:visible}
   .map-library {border:0;border-top:1px solid var(--line);padding:14px 0 0}
   .map-legend {gap:5px}
-  #mappingPage .screen-head {flex-wrap:wrap}
-  #mappingPage:has(#pad:not([hidden])) #mapCanvas {width:100%;margin-bottom:156px}
+  #mappingPage .screen-head {max-width:calc(100% - 2 * var(--inset-x))}
+  .map-display-tools {top:calc(var(--top) + 50px)}
 }

@@ -157,7 +157,7 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.locator("#pad:enabled").waitFor();
   const mapPad = await pad.boundingBox();
   const mapCanvas = await page.locator("#mapCanvas").boundingBox();
-  assert.ok(mapCanvas.x >= mapPad.x + mapPad.width);
+  assert.deepEqual(mapCanvas, {x:0,y:0,...page.viewportSize()});
   assert.ok(await page.locator("#mappingPage .map-legend").isVisible());
   await page.waitForFunction(() => {
     const canvas = document.getElementById("mapCanvas");
@@ -167,6 +167,23 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
     }
     return false;
   });
+  const initialScale = await page.evaluate(() => mapFrame().scale);
+  await page.getByRole("button", {name:"全图",exact:true}).click();
+  await page.getByRole("button", {name:"回到小车"}).click();
+  assert.equal(await page.evaluate(() => mapFrame().scale), initialScale);
+  const touch = await page.context().newCDPSession(page);
+  const contacts = (type, points) => touch.send("Input.dispatchTouchEvent", {type,touchPoints:points});
+  await contacts("touchStart", [{x:370,y:150,id:1},{x:450,y:150,id:2}]);
+  await contacts("touchMove", [{x:330,y:150,id:1},{x:490,y:150,id:2}]);
+  await contacts("touchEnd", []);
+  assert.ok(await page.evaluate(() => mapFrame().scale) > initialScale * 1.7);
+  const pannedFrom = await page.evaluate(() => mapFrame().x);
+  await page.mouse.move(420,150);
+  await page.mouse.down();
+  await page.mouse.move(490,150);
+  await page.mouse.up();
+  assert.ok(await page.evaluate(() => mapFrame().x) < pannedFrom);
+  assert.equal(packets.filter(p => p.op === "down").length, downs);
   await page.mouse.move(mapPad.x + mapPad.width/2, mapPad.y+10);
   await page.mouse.down();
   await control.waitForEvent("framereceived", {predicate:moving, timeout:2000});
