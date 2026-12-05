@@ -28,7 +28,7 @@ function leaveDriving() {
 }
 
 function inputReady() {
-  return owned && fresh() && state.online && performance.now() < frameUntil &&
+  return owned && fresh() && state.online &&
     landscape.matches && !document.hidden && !$("livePage").hidden && !document.querySelector("dialog[open]");
 }
 
@@ -214,7 +214,7 @@ $("setup").onsubmit = event => {
     lastStatus = performance.now();
     if (!owned && focused && !document.hidden && landscape.matches && !$("livePage").hidden &&
         !document.querySelector("dialog[open]") && next.pilot_owner === false &&
-        next.online && next.settled && !next.drive_busy && lastStatus < frameUntil && lastStatus >= nextClaimAt) {
+        next.online && next.settled && !next.drive_busy && lastStatus >= nextClaimAt) {
       requested = true;
       nextClaimAt = lastStatus + 1200;
       send("pilot_claim");

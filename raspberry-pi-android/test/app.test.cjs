@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const {chromium} = require("playwright");
 
-test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report", {timeout:45000}, async t => {
+test("watch, reserve, steer without camera frames and reopen a patrol report", {timeout:45000}, async t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(),"pilot-camera-"));
   t.after(() => fs.rmSync(temp,{recursive:true,force:true}));
   const clock = path.join(temp,"timestamp");
@@ -33,11 +33,12 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
     control = ws;
     ws.on("framesent", ({payload}) => packets.push(JSON.parse(payload)));
   });
-  async function connect(tab) {
+  async function connect(tab, withCamera = true) {
     await tab.goto(base);
     await tab.locator("#connectCenter").click();
     await tab.getByLabel("树莓派地址").fill(new URL(base).host);
     await tab.getByText("连接",{exact:true}).click();
+    if (!withCamera) return;
     await tab.locator("#driveCamera #view img").waitFor();
     assert.equal(await tab.locator("#cameraState").innerText(),"640 × 360");
   }
@@ -46,7 +47,8 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
   await page.waitForFunction(() => !document.querySelector("#pad").disabled);
   assert.equal(packets.some(p=>p.op==="down"),false);
   const visitor = await browser.newPage({viewport:{width:844,height:390}});
-  await connect(visitor);
+  await visitor.route("**/frame.jpg?**", route => route.fulfill({status:503,body:"No camera"}));
+  await connect(visitor, false);
   const pad = page.locator("#pad");
   await pad.waitFor();
   await visitor.waitForFunction(() => document.querySelector("#pad").disabled);
@@ -72,8 +74,8 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
   await page.mouse.down();
   fs.writeFileSync(clock,"42");
   await page.locator("#frameWarning").waitFor();
-  assert.equal(await pad.isDisabled(),true);
-  assert.equal(packets.filter(p=>p.op==="up").at(-1).direction,"forward");
+  assert.equal(await pad.isEnabled(),true);
+  await control.waitForEvent("framereceived", {predicate:moving, timeout:2000});
   const downs = packets.filter(p=>p.op==="down").length;
   fs.unlinkSync(clock);
   await page.locator("#frameWarning").waitFor({state:"hidden"});
@@ -119,7 +121,7 @@ test("watch, reserve, steer, stop on a frozen frame and reopen a patrol report",
   assert.equal(await timed.locator("#frameWarning").isHidden(),true);
   await timed.clock.runFor(1);
   assert.equal(await timed.locator("#frameWarning").isVisible(),true);
-  assert.equal(await timed.locator("#pad").isDisabled(),true);
+  assert.equal(await timed.locator("#pad").isEnabled(),true);
   await timed.clock.resume();
   await timed.close();
   await page.close();

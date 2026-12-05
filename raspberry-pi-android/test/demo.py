@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import os
+import socket
 from pathlib import Path
 import sys
 import tempfile
@@ -66,4 +67,6 @@ if __name__ == "__main__":
         app.cleanup_ctx.append(simulation)
         app.add_routes([web.get("/frame.jpg", service.frame), web.get("/control", service.socket),
                         web.get("/", pilot_page), web.static("/", HERE.parent / "www")])
-        web.run_app(app, host="127.0.0.1", port=args.port)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", args.port))
+            web.run_app(app, sock=listener)

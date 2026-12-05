@@ -279,7 +279,8 @@ async def maintenance():
 
 async def lifecycle(app):
     VIDEOS.mkdir(parents=True, exist_ok=True)
-    tasks = [asyncio.create_task(drive.run()), asyncio.create_task(maintenance())]
+    tasks = [asyncio.create_task(drive.run()), asyncio.create_task(lidar.run()),
+             asyncio.create_task(maintenance())]
     yield
     auto.stop()
     if auto.task:
