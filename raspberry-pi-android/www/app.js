@@ -92,9 +92,9 @@ function renderScan(ranges) {
   ctx.fill();
   ctx.fillStyle = "#d3e4ea";
   ctx.font = "11px sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText("前", center, 12);
-  ctx.fillText("内圈 1 m  ·  外圈 8 m", center, 156);
+  ctx.textAlign = "right";
+  ctx.fillText("1m", center + radius / 2 - 5, center - 4);
+  ctx.fillText("8m", center + radius - 5, center - 4);
 }
 
 function render() {
