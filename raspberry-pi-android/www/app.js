@@ -191,21 +191,12 @@ const sizes = Array.from($("resolutions").querySelectorAll("button"));
 const savedWidth = localStorage.getItem("pilot.previewWidth");
 let previewWidth = sizes.some(button => button.value === savedWidth) ? savedWidth : "640";
 
-$("cameraState").onclick = () => {
-  release();
-  for (const button of sizes) button.setAttribute("aria-pressed", String(button.value === previewWidth));
-  $("resolutionSheet").showModal();
-  render();
-};
 for (const button of sizes) {
+  button.setAttribute("aria-pressed", String(button.value === previewWidth));
   button.onclick = () => {
-    $("resolutionSheet").close();
-    if (button.value !== previewWidth) {
-      previewWidth = button.value;
-      localStorage.setItem("pilot.previewWidth", previewWidth);
-      if (preview) startPreview();
-    }
-    render();
+    previewWidth = button.value;
+    localStorage.setItem("pilot.previewWidth", previewWidth);
+    for (const size of sizes) size.setAttribute("aria-pressed", String(size === button));
   };
 }
 
@@ -323,12 +314,10 @@ function disconnect(message = "") {
   nextClaimAt = 0;
   if (old) old.close();
   stopPreview();
-  $("setup").hidden = false;
-  $("disconnect").hidden = true;
+  updateDeviceConnection();
   $("device").hidden = false;
   $("sectors").hidden = true;
   $("connectStatus").textContent = message;
-  $("connectCenter").textContent = message ? "重新连接" : "连接设备";
   render();
   $("message").textContent = message;
 }
@@ -337,7 +326,7 @@ $("setup").onsubmit = event => {
   event.preventDefault();
   const host = $("host").value.trim();
   if (!/^[a-z0-9.-]+(:[0-9]{1,5})?$/i.test(host)) {
-    $("message").textContent = "请输入主机名或 IPv4 地址，可附端口。";
+    $("connectStatus").textContent = "请输入主机名或 IPv4 地址，可附端口。";
     return;
   }
   disconnect();
@@ -347,9 +336,8 @@ $("setup").onsubmit = event => {
     ws = new WebSocket(base.replace(/^http:/,"ws:") + "/control");
   } catch { disconnect("地址无效。"); return; }
   socket = ws;
-  $("setup").hidden = true;
-  $("disconnect").hidden = false;
-  $("connectStatus").textContent = "连接中…";
+  updateDeviceConnection();
+  $("connectStatus").textContent = host;
   opening = setTimeout(() => disconnect("树莓派未响应。"), 6000);
   ws.onclose = () => { if (socket === ws) disconnect("连接已断开，请重新连接。"); };
   ws.onmessage = event => {
@@ -362,13 +350,13 @@ $("setup").onsubmit = event => {
       clearTimeout(opening);
       saveHost(host);
       $("device").hidden = true;
-      $("deviceSheet").close();
       $("connectStatus").textContent = host;
     }
     if (owned && !next.pilot_owner) requested = false;
     if (next.notice && !next.pilot_owner) requested = false;
     owned = requested && next.pilot_owner === true;
     state = next;
+    if (first) updateDeviceConnection();
     if (first && !livePage.hidden) startPreview();
     if (first && (!$("mapsPage").hidden || !$("mappingPage").hidden)) subscribeToMap(true);
     receiveMap(next);

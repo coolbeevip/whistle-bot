@@ -9,7 +9,7 @@ pio run -t upload --upload-port <ESP32串口>
 pio device monitor -p <ESP32串口> -b 115200
 ```
 
-烧录会替换 ESP32 当前程序。下载端口是 ESP32 自身标有 UART 的 USB 口。打开串口监视器后按一次 RESET，启动消息 `wifi_setup` 给出本机热点名称和密码。手机连上该热点后，打开[Android 应用](../esp32-android/README.md)，用控制器地址 `192.168.4.1` 连接。
+烧录会替换 ESP32 当前程序。下载端口是 ESP32 自身标有 UART 的 USB 口。打开串口监视器后按一次 RESET，启动消息 `wifi_setup` 给出本机热点名称和密码。手机连上该热点后，打开[Android 应用](../esp32-s3-android/README.md)，用控制器地址 `192.168.4.1` 连接。
 
 ## 网络设置
 

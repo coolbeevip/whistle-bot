@@ -1,4 +1,4 @@
-# ESP32 Android 应用
+# ESP32-S3 Android 应用
 
 Whistle Bot 使用 Capacitor 8 打包，手机通过 WebSocket 直连小车，支持四向驾驶、定距与定角动作、标定、遥测和 Wi-Fi 设置。Android Studio 工程在 `android/`，应用内界面的源文件在 `www/`。
 
@@ -7,7 +7,7 @@ Whistle Bot 使用 Capacitor 8 打包，手机通过 WebSocket 直连小车，�
 构建需要 Node.js 22 或以上、JDK 21 和 Android SDK 36。从仓库根目录运行以下命令。安装时请连接已开启 USB 调试的手机。
 
 ```sh
-cd esp32-android
+cd esp32-s3-android
 npm ci
 npm run android:build
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk

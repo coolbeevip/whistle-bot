@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#122331"><title>Whistle Pilot</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#122331"><title>Whistle Pilot</title>
 <link rel="stylesheet" href="styles.css"><script src="app.js" defer></script><script src="mapping.js" defer></script><script src="navigation.js" defer></script></head>
 <body><main>
 <p id="message" role="status"></p>
 <section id="livePage" hidden>
-<div id="driveCamera"><div class="camera" id="camera"><div id="view"></div><button id="cameraState" aria-haspopup="dialog" aria-label="设置预览分辨率"></button></div></div>
+<div id="driveCamera"><div class="camera" id="camera"><div id="view"></div><button id="cameraState" aria-label="设置预览分辨率"></button></div></div>
 <canvas id="lidarScan" width="320" height="320" role="img" aria-label="实时雷达扫描，正前方朝上，内圈一米，外圈八米" hidden></canvas>
 <button type="button" id="swapView" aria-label="将雷达切到主画面" hidden></button>
 <div class="hud-top">
@@ -25,7 +25,7 @@
   </div>
 </div>
 <p id="rotate" hidden>请横屏驾驶</p>
-<button id="connectCenter" class="primary">连接设备</button>
+<button id="connectCenter" class="primary">设备</button>
 <fieldset id="pad" aria-label="方向键" disabled>
 <button type="button" data-direction="forward" aria-label="前进">↑</button>
 <button type="button" data-direction="left" aria-label="左转">←</button>
@@ -52,7 +52,7 @@
       <h2 id="modeTitle">新建地图</h2>
       <button id="startAutoMap" class="mode-key" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="m12 12 7-7"/></svg>自动探索建图</button>
       <button id="startManualMap" class="mode-key" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>手动遥控建图</button>
-      <button id="device" class="primary">连接设备</button>
+      <button id="device" class="primary">设备</button>
       <p id="draftReason" role="status"></p>
       <div class="draft-actions"><button id="resumeMap" hidden>继续建图</button><button id="previewDraft" hidden>预览草稿</button></div>
     </section>
@@ -85,21 +85,33 @@
   <h2 id="deleteMapTitle"></h2><div class="pair"><button class="close">取消</button><button id="confirmDeleteMap">确认删除</button></div>
 </dialog>
 <dialog id="nameMap" aria-labelledby="mapNameLabel"><form id="mapNameForm"><label for="mapName" id="mapNameLabel">地图名称</label><input id="mapName" required><div class="pair"><button type="button" class="close">取消</button><button class="primary">确认保存</button></div></form></dialog>
-<dialog id="menu" aria-labelledby="menuTitle"><button class="panel-handle close" aria-label="收起菜单"></button><div class="panel-content"><h2 id="menuTitle">菜单</h2><div class="menu-items"><button data-target="live">驾驶</button><button data-target="maps">地图</button><button data-target="plans">计划</button><button data-target="reports">记录</button><button id="settingsDevice">设备连接</button><button id="settingsResolution">预览分辨率</button></div></div></dialog>
-<section id="plansPage" class="workspace" hidden><header class="screen-head"><h1>计划</h1></header><div class="screen-list"><p class="empty">暂无定时计划</p></div></section>
+<dialog id="menu" aria-labelledby="menuTitle"><button class="panel-handle close" aria-label="收起菜单"></button><div class="panel-content"><h2 id="menuTitle">菜单</h2><div class="menu-items"><button data-target="live">驾驶</button><button data-target="maps">地图</button><button data-target="plans">巡检</button><button data-target="reports">记录</button><button id="settingsDevice">设备</button></div></div></dialog>
+<section id="plansPage" class="workspace" hidden><header class="screen-head"><h1>巡检</h1></header><div class="screen-list"><p class="empty">暂无定时计划</p></div></section>
 <section id="reportsPage" class="workspace" hidden><header class="screen-head"><h1>巡检记录</h1><small>保存在此手机</small></header><div id="reports" class="screen-list"></div></section>
-<dialog id="resolutionSheet" aria-labelledby="resolutionTitle"><div class="heading"><h2 id="resolutionTitle">预览分辨率</h2><button class="close" aria-label="关闭">×</button></div>
-<div id="resolutions"><button value="320">320 × 180</button><button value="640">640 × 360</button><button value="1280">1280 × 720</button><button value="1920">1920 × 1080</button><button value="2592">2592 × 1944</button></div></dialog>
-<dialog id="deviceSheet" aria-labelledby="deviceTitle">
-  <div class="heading"><h2 id="deviceTitle">设备连接</h2><button class="close" aria-label="关闭">×</button></div>
-  <div class="device-list">
-    <div id="saved"></div><button id="search">搜索局域网</button><div id="results"></div>
+<section id="devicePage" class="workspace" aria-labelledby="deviceTitle" hidden>
+  <header class="device-head">
+    <button id="deviceBack" type="button"><span aria-hidden="true">‹</span>返回</button>
+    <h1 id="deviceTitle">设备</h1><span id="connectionState">未连接</span>
+  </header>
+  <div class="device-columns">
+    <section class="device-connection" aria-labelledby="connectionTitle">
+      <h2 id="connectionTitle">设备连接</h2>
+      <form id="setup">
+        <label for="host">树莓派地址</label>
+        <div class="address-row"><input id="host" placeholder="raspberrypi.local:8080" autocapitalize="none" spellcheck="false" enterkeyhint="go" required><button class="primary">连接</button></div>
+      </form>
+      <p id="connectStatus" role="status"></p>
+      <button id="disconnect" hidden>断开连接</button>
+      <div id="deviceDiscovery">
+        <button id="search">搜索局域网</button><div id="results"></div>
+        <section id="recentDevices" hidden><h3>最近连接</h3><div id="saved"></div></section>
+      </div>
+    </section>
+    <section class="device-preview" aria-labelledby="resolutionTitle">
+      <h2 id="resolutionTitle">预览分辨率</h2>
+      <div id="resolutions"><button value="320">320 × 180</button><button value="640">640 × 360</button><button value="1280">1280 × 720</button><button value="1920">1920 × 1080</button><button value="2592">2592 × 1944</button></div>
+    </section>
   </div>
-  <form id="setup">
-    <label for="host">树莓派地址</label>
-    <div class="address-row"><input id="host" placeholder="raspberrypi.local:8080" autocapitalize="none" spellcheck="false" required><button class="primary">连接</button></div>
-  </form>
-  <button id="disconnect" hidden>断开连接</button><p id="connectStatus" role="status"></p>
-</dialog>
+</section>
 <dialog id="reportSheet"><div class="heading"><h2>巡检报告</h2><button class="close" aria-label="关闭">×</button></div><div id="reportBody"></div></dialog>
 </main></body></html>

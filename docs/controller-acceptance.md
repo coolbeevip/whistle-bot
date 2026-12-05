@@ -2,10 +2,12 @@
 
 ## 浏览器回归测试
 
-在开发机安装 Node.js 22，从仓库根目录执行以下命令。GitHub Actions 在每次推送和拉取请求时运行同一套测试。
+GitHub Actions 在每次推送和拉取请求时检查控制台与测试脚本的 JavaScript 语法，并运行浏览器回归测试。需要真机验收时，在开发机上构建调试 APK。
+
+在开发机安装 Node.js 22，从仓库根目录执行以下命令可运行同一套浏览器测试。
 
 ```sh
-cd esp32-android
+cd esp32-s3-android
 npm ci
 npx playwright install chromium
 npm test
@@ -24,7 +26,7 @@ npm test
 
 ## 真机验收
 
-在手机上[安装调试 APK](../esp32-android/README.md)，打开 Whistle Bot，连接小车并停在驾驶页。将开启 USB 调试的手机连接电脑，在 `esp32-android/` 中运行以下命令。脚本通过 ADB 连接前台应用的 WebView，检查遥测与页面切换。
+在手机上[安装调试 APK](../esp32-s3-android/README.md)，打开 Whistle Bot，连接小车并停在驾驶页。将开启 USB 调试的手机连接电脑，在 `esp32-s3-android/` 中运行以下命令。脚本通过 ADB 连接前台应用的 WebView，检查遥测与页面切换。
 
 ```sh
 node test/live.cjs
