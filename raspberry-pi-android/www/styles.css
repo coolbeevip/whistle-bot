@@ -28,6 +28,7 @@ dialog{width:min(92vw,440px);max-height:82dvh;border:0;border-radius:18px;paddin
 body.driving {overflow:hidden;background:#111c25}
 .driving header,.driving nav {display:none}
 #livePage {
+  --scan-size:min(33vh,150px,30vw);
   --inset-x:max(18px,env(safe-area-inset-left),env(safe-area-inset-right));
   --inset-y:max(12px,env(safe-area-inset-bottom));
   --hud:rgba(13,30,47,.86);
@@ -59,7 +60,7 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
 .hud-title small {color:#eef6ff}
 .hud-title h1 {font-size:20px;line-height:1.15;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sensor-tools {display:flex}
-#roverBattery {display:flex;align-items:center;margin-left:auto;height:44px;color:#e2f0fb;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+#roverBattery {display:flex;align-items:center;margin-left:4px;height:44px;color:#e2f0fb;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
 #roverBattery svg {width:48px;height:22px}
 .sensor-icon {position:relative;display:grid;place-items:center;width:44px;height:44px;padding:0;color:#e2f0fb;background:transparent;list-style:none}
 .sensor-icon::-webkit-details-marker {display:none}
@@ -68,10 +69,11 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
 .sensor-icon[data-connected=false] .sensor-on,.sensor-icon[data-connected=true] .sensor-off {display:none}
 #radar {position:relative}
 #lidarScan {
-  position:absolute;top:max(12px,env(safe-area-inset-top));right:calc(var(--inset-x) + 56px);
-  width:min(33vh,150px,30vw);height:auto;pointer-events:none;
+  position:absolute;top:max(12px,env(safe-area-inset-top));right:var(--inset-x);
+  width:var(--scan-size);height:auto;pointer-events:none;
   border:1px solid #afcdd755;border-radius:12px;background:rgba(9,27,38,.90);
 }
+#lidarScan:not([hidden]) + .hud-top {right:calc(var(--inset-x) + var(--scan-size) + 8px)}
 .radar-panel {position:absolute;left:0;top:100%;width:150px;padding:12px;margin-top:4px;background:var(--hud);border-radius:10px;font-size:14px}
 #livePage #pad {
   display:grid;position:absolute;left:var(--inset-x);bottom:var(--inset-y);margin:0;
