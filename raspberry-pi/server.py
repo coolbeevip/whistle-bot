@@ -18,7 +18,7 @@ from camera import Camera
 from lidar import Lidar
 from resolutions import SIZES
 from chassis import Chassis, DIRECTIONS
-from preferences import load_settings, update_setting
+from preferences import GEARS, load_settings, update_setting
 
 ROOT = Path(__file__).parent
 VIDEOS = Path(os.environ.get("ROVER_RECORDINGS", Path.home() / "Videos/whistle-rover"))
@@ -90,10 +90,17 @@ async def message(client, data, when):
     if auto.task and op in ("down", "precision"):
         raise ValueError("Stopping…" if auto.cancelled else "Auto in use")
     if op == "down" and direction in DIRECTIONS and client not in keys:
+        press_settings = settings
+        if "gear" in data:
+            gear = data["gear"]
+            if not isinstance(gear, str) or gear not in GEARS:
+                raise ValueError("Invalid driving gear")
+            press_settings = {**settings, "gear": gear, "speed_mm_s": GEARS[gear],
+                              "turn_mm_s": GEARS[gear]}
         keys[client] = direction
-        result = drive.press(client, direction, settings) if fresh else "expired"
+        result = drive.press(client, direction, press_settings) if fresh else "expired"
         clients[client]["notice"] = "" if result == "requested" else result
-        record.add("down", when, direction=direction, client=client, dispatch=result, settings=settings.copy(),
+        record.add("down", when, direction=direction, client=client, dispatch=result, settings=press_settings.copy(),
                    command=drive.command if result == "requested" else None)
     elif op == "precision":
         result = drive.start_precision(client, direction, data.get("amount")) if fresh else "expired"
@@ -147,7 +154,7 @@ async def socket(request):
             now = time.monotonic()
             await ws.send_json({"ticket": now, "online": drive.online, "phase": record.phase,
                                 "battery_percent": drive.battery_percent if drive.online and now - drive.last_state < 2 else None,
-                                "lidar": lidar.snapshot(now), "pilot_camera": True,
+                                "lidar": lidar.snapshot(now), "pilot_camera": True, "pilot_gears": True,
                                 "demo": request.app.get("pilot_demo", False),
                                 "precision_active": drive.hold == (client, "precision"),
                                 "auto": {"active": bool(auto.task), "status": auto.status, "step": auto.step,

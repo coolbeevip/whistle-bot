@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle state) {
         registerPlugin(PilotDiscovery.class);
+        registerPlugin(PilotPhotos.class);
         super.onCreate(state);
     }
 

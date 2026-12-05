@@ -1,16 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 const $ = id => document.getElementById(id);
-let suspendedPointer = null;
+let previewJpeg, savingPhoto = false, photoTimer;
 let nextClaimAt = 0, focused = true;
 let requested = false, owned = false, frameUntil = 0, frameTimer;
 const landscape = matchMedia("(orientation: landscape)");
 let socket, base, state, lastStatus, held, pointer, opening, preview;
 $("host").value = localStorage.getItem("pilot.host") || "";
 
+const gearPad = $("gears");
+let selectedGear = "gear1";
+function selectGear(button) {
+  if (gearPad.disabled) return;
+  selectedGear = button.value;
+  for (const key of gearPad.children) key.setAttribute("aria-pressed", String(key === button));
+}
+for (const button of gearPad.children) {
+  button.onclick = () => selectGear(button);
+  button.onpointerup = event => {
+    if (!event.isPrimary && event.pointerType === "touch" &&
+        document.elementFromPoint(event.clientX, event.clientY) === button) selectGear(button);
+  };
+}
+
 function send(op, direction) {
   if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({op, direction, browser_ms:Date.now(), ticket:state?.ticket}));
+    const packet = {op, direction, browser_ms:Date.now(), ticket:state?.ticket};
+    if (op === "down" && state?.pilot_gears) packet.gear = selectedGear;
+    socket.send(JSON.stringify(packet));
   }
 }
 
@@ -20,7 +37,6 @@ function release() {
 }
 
 function leaveDriving() {
-  suspendedPointer = null;
   release();
   if (requested || owned) send("pilot_leave");
   requested = owned = false;
@@ -128,11 +144,13 @@ function renderScan(ranges) {
 
 function render() {
   if (!inputReady()) {
-    if (owned && pointer != null) suspendedPointer = pointer;
     release();
   }
+  $("shutter").disabled = savingPhoto || !previewJpeg || performance.now() >= frameUntil;
   $("pad").disabled = !inputReady();
-  $("pad").dataset.direction = held || "";
+  gearPad.disabled = !inputReady() || !state?.pilot_gears;
+  gearPad.hidden = !!state && !state.pilot_gears;
+  for (const key of $("pad").children) key.classList.toggle("is-held", key.dataset.direction === held);
   $("connectCenter").hidden = !!state;
   $("frameWarning").hidden = !owned || performance.now() < frameUntil;
   $("rotate").hidden = landscape.matches;
@@ -191,9 +209,57 @@ for (const button of sizes) {
   };
 }
 
+async function takePhoto() {
+  const jpeg = previewJpeg;
+  if (savingPhoto || !jpeg || performance.now() >= frameUntil) return;
+  savingPhoto = true;
+  const shutter = $("shutter");
+  shutter.disabled = true;
+  clearTimeout(photoTimer);
+  shutter.classList.remove("saved");
+  $("photoStatus").textContent = "";
+  try {
+    const gallery = window.Capacitor?.Plugins?.PilotPhotos;
+    if (gallery) {
+      const reader = new FileReader();
+      const data = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(jpeg);
+      });
+      await gallery.save({data, allowPrompt: !held});
+    } else {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(jpeg);
+      link.download = "Whistle-" + Date.now() + ".jpg";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
+    shutter.classList.add("saved");
+    shutter.setAttribute("aria-label", "照片已保存");
+  } catch (error) {
+    $("photoStatus").textContent = error.message || "照片保存失败";
+  } finally {
+    savingPhoto = false;
+    render();
+    photoTimer = setTimeout(() => {
+      shutter.classList.remove("saved");
+      shutter.setAttribute("aria-label", "拍照");
+      $("photoStatus").textContent = "";
+    }, 1800);
+  }
+}
+
+$("shutter").onpointerup = event => {
+  if (event.button === 0 && document.elementFromPoint(event.clientX, event.clientY) === $("shutter")) takePhoto();
+};
+$("shutter").onclick = event => { if (event.detail === 0) takePhoto(); };
+
 function stopPreview() {
   clearTimeout(frameTimer);
   frameUntil = 0;
+  previewJpeg = null;
+  $("shutter").disabled = true;
   if (preview) preview.abort();
   preview = null;
   $("view").replaceChildren();
@@ -217,13 +283,15 @@ async function startPreview() {
       const number = response.headers.get("X-Frame");
       if (!response.ok || !number || !/^\d+$/.test(number)) throw Error("frame");
       if (number !== lastNumber) {
-        url = URL.createObjectURL(await response.blob());
+        const jpeg = await response.blob();
+        url = URL.createObjectURL(jpeg);
         const frame = new Image();
         frame.src = url;
         frame.alt = "实时画面";
         await frame.decode();
         if (run.signal.aborted) return;
         $("view").replaceChildren(frame);
+        previewJpeg = jpeg;
         lastNumber = number;
         frame.dataset.at = performance.now();
         frameUntil = Number(frame.dataset.at) + 500;
@@ -248,6 +316,8 @@ function disconnect(message = "") {
   leaveDriving();
   const old = socket;
   socket = state = null;
+  selectedGear = "gear1";
+  for (const key of gearPad.children) key.setAttribute("aria-pressed", String(key.value === selectedGear));
   nextClaimAt = 0;
   if (old) old.close();
   stopPreview();
@@ -316,37 +386,23 @@ $("setup").onsubmit = event => {
 };
 $("disconnect").onclick = () => disconnect();
 const pad = $("pad");
-function steer(event) {
-  if (!inputReady()) return;
-  const box = pad.getBoundingClientRect();
-  const x = (event.clientX - box.left) / box.width - .5;
-  const y = (event.clientY - box.top) / box.height - .5;
-  if (suspendedPointer === event.pointerId && event.buttons === 1 && Math.hypot(x,y) <= .12) {
-    pointer = suspendedPointer;
-    suspendedPointer = null;
-  }
-  if (pointer !== event.pointerId) return;
-  let direction = null;
-  if (Math.hypot(x,y) > .12) {
-    const horizontal = Math.abs(x) > Math.abs(y);
-    direction = horizontal ? (x > 0 ? "right" : "left") : (y > 0 ? "reverse" : "forward");
-    const adjacent = [x > 0 ? "right" : "left", y > 0 ? "reverse" : "forward"];
-    if (adjacent.includes(held) && Math.abs(Math.abs(x)-Math.abs(y)) < .065) direction = held;
-  }
-  if (held === direction) return;
-  if (held) send("up", held);
-  held = direction;
-  if (held) send("down", held);
-  pad.dataset.direction = held || "";
-}
 pad.onpointerdown = event => {
-  if (!inputReady() || !event.isPrimary || event.button !== 0) return;
-  suspendedPointer = null;
+  const key = event.target.closest("button[data-direction]");
+  if (!key || !inputReady() || pointer != null || !event.isPrimary || event.button !== 0) return;
   pointer = event.pointerId;
-  pad.setPointerCapture(pointer);
-  steer(event);
+  key.setPointerCapture(pointer);
+  held = key.dataset.direction;
+  send("down", held);
+  render();
 };
-pad.onpointermove = steer;
+pad.onpointermove = event => {
+  if (event.pointerId !== pointer) return;
+  const key = document.elementFromPoint(event.clientX, event.clientY);
+  if (key?.closest("#pad button")?.dataset.direction !== held) {
+    release();
+    render();
+  }
+};
 pad.onpointerup = pad.onpointercancel = pad.onlostpointercapture = event => {
   if (event.pointerId === pointer) { release(); render(); }
 };

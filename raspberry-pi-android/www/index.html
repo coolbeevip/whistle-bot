@@ -33,7 +33,22 @@
 <button id="exitDrive" class="panel-handle" aria-label="展开菜单" aria-haspopup="dialog" aria-controls="menu"></button>
 <p id="rotate" hidden>请横屏驾驶</p>
 <button id="connectCenter" class="primary">连接设备</button>
-<button id="pad" aria-label="四向摇杆" disabled><span>↑</span><span>←</span><i></i><span>→</span><span>↓</span></button>
+<fieldset id="pad" aria-label="方向键" disabled>
+<button type="button" data-direction="forward" aria-label="前进">↑</button>
+<button type="button" data-direction="left" aria-label="左转">←</button>
+<button type="button" data-direction="right" aria-label="右转">→</button>
+<button type="button" data-direction="reverse" aria-label="后退">↓</button>
+</fieldset>
+<button id="shutter" type="button" aria-label="拍照" disabled>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><g class="camera-icon"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13" r="3.5"/></g><path class="saved-icon" d="m5 12 4 4 10-10"/></svg>
+</button>
+<span id="photoStatus" role="status"></span>
+<fieldset id="gears" aria-label="驾驶档位" disabled>
+<button type="button" value="gear1" aria-pressed="true">G1</button>
+<button type="button" value="gear2" aria-pressed="false">G2</button>
+<button type="button" value="gear3" aria-pressed="false">G3</button>
+<button type="button" value="gear4" aria-pressed="false">G4</button>
+</fieldset>
 <p id="frameWarning" role="status" hidden>画面中断</p>
 <button id="assessment" class="hud-button" hidden>检查结果</button>
 </section>
@@ -46,7 +61,17 @@
 <dialog id="resolutionSheet" aria-labelledby="resolutionTitle"><div class="heading"><h2 id="resolutionTitle">预览分辨率</h2><button class="close" aria-label="关闭">×</button></div>
 <div id="resolutions"><button value="320">320 × 180</button><button value="640">640 × 360</button><button value="1280">1280 × 720</button><button value="1920">1920 × 1080</button><button value="2592">2592 × 1944</button></div></dialog>
 <dialog id="cameraSheet" aria-labelledby="previewTitle"><div class="heading"><h2 id="previewTitle">实时画面</h2><button class="close" aria-label="关闭">×</button></div><div id="largeCamera"></div></dialog>
-<dialog id="deviceSheet"><div class="heading"><h2>设备连接</h2><button class="close" aria-label="关闭">×</button></div><div id="saved"></div><button id="search">搜索局域网</button><div id="results"></div><form id="setup"><label for="host">树莓派地址</label><input id="host" placeholder="raspberrypi.local:8080" autocapitalize="none" spellcheck="false" required><button class="primary">连接</button></form><button id="disconnect" hidden>断开连接</button><p id="connectStatus"></p></dialog>
+<dialog id="deviceSheet" aria-labelledby="deviceTitle">
+  <div class="heading"><h2 id="deviceTitle">设备连接</h2><button class="close" aria-label="关闭">×</button></div>
+  <div class="device-list">
+    <div id="saved"></div><button id="search">搜索局域网</button><div id="results"></div>
+  </div>
+  <form id="setup">
+    <label for="host">树莓派地址</label>
+    <div class="address-row"><input id="host" placeholder="raspberrypi.local:8080" autocapitalize="none" spellcheck="false" required><button class="primary">连接</button></div>
+  </form>
+  <button id="disconnect" hidden>断开连接</button><p id="connectStatus" role="status"></p>
+</dialog>
 <dialog id="routeSheet"><div class="heading"><h2>编辑巡检路线</h2><button class="close" aria-label="关闭">×</button></div><label for="rooms">按检查顺序填写，每行一个位置</label><textarea id="rooms" rows="5" maxlength="400"></textarea><p id="routeError"></p><button id="saveRoute" class="primary">保存路线</button></dialog>
 <dialog id="endSheet"><h2>结束本次巡检？</h2><p>已检查的位置会保存到报告，其余位置将标为未检查。</p><div class="pair"><button class="close">继续巡检</button><button id="confirmEnd">结束并保存</button></div></dialog>
 <dialog id="reportSheet"><div class="heading"><h2>巡检报告</h2><button class="close" aria-label="关闭">×</button></div><div id="reportBody"></div></dialog>

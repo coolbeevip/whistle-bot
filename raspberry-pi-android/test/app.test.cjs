@@ -77,23 +77,38 @@ test("watch, reserve, steer without camera frames and reopen a patrol report", {
   await page.mouse.down();
   const moving = ({payload}) => !JSON.parse(payload).settled;
   await control.waitForEvent("framereceived", {predicate:moving, timeout:2000});
+  await page.getByRole("button", {name:"G3", exact:true}).evaluate(button => button.click());
+  const download = page.waitForEvent("download");
+  await page.locator("#shutter").evaluate(button => {
+    const box = button.getBoundingClientRect();
+    button.dispatchEvent(new PointerEvent("pointerup", {button:0, pointerType:"touch",
+      isPrimary:false, clientX:box.x + box.width/2, clientY:box.y + box.height/2}));
+  });
+  const photo = await download;
+  assert.deepEqual(fs.readFileSync(await photo.path()), fs.readFileSync(path.join(__dirname,"fixtures","camera.jpg")));
   const start = performance.now();
   while (performance.now() - start < 500) {
     const status = JSON.parse((await control.waitForEvent("framereceived", {timeout:2000})).payload);
-    assert.equal(status.settled,false,"holding the joystick must sustain motion");
+    assert.equal(status.settled,false,"holding the direction key must sustain motion");
   }
   await page.mouse.move(box.x+10,y);
+  await page.mouse.up();
+  assert.deepEqual(packets.filter(p=>p.op==="down").map(p=>p.direction),["forward"]);
+  await page.mouse.down();
   const leftUp = control.waitForEvent("framesent", ({payload}) => JSON.parse(payload).op === "up" && JSON.parse(payload).direction === "left");
   await page.mouse.up();
   await leftUp;
   assert.deepEqual(packets.filter(p=>["up","down"].includes(p.op)).map(p=>[p.op,p.direction]),
     [["down","forward"],["up","forward"],["down","left"],["up","left"]]);
-  assert.equal(await visitor.locator("#pad").isDisabled(),true);
+  assert.deepEqual(packets.filter(p=>p.op==="down").map(p=>p.gear),["gear1","gear3"]);
+  assert.ok(packets.filter(p=>p.op==="hold").every(p=>p.gear === undefined));
+  assert.equal(await visitor.locator("#pad button").first().isDisabled(),true);
   await page.mouse.move(x,box.y+10);
   await page.mouse.down();
   fs.writeFileSync(clock,"42");
   await page.locator("#frameWarning").waitFor();
-  assert.equal(await pad.isEnabled(),true);
+  assert.equal(await pad.locator("button").first().isEnabled(),true);
+  assert.equal(await page.locator("#shutter").isDisabled(),true);
   await control.waitForEvent("framereceived", {predicate:moving, timeout:2000});
   const downs = packets.filter(p=>p.op==="down").length;
   fs.unlinkSync(clock);
@@ -103,6 +118,7 @@ test("watch, reserve, steer without camera frames and reopen a patrol report", {
   assert.equal(packets.filter(p=>p.op==="down").length,downs);
   await page.locator("#exitDrive").click();
   await visitor.waitForFunction(() => !document.querySelector("#pad").disabled);
+  assert.equal(await visitor.locator("#shutter").isDisabled(),true);
   await visitor.close();
   await page.locator("#menu .close").click();
   await page.waitForFunction(() => !document.querySelector("#pad").disabled);
@@ -136,11 +152,11 @@ test("watch, reserve, steer without camera frames and reopen a patrol report", {
   await timed.clock.runFor(250);
   await (await link).waitForEvent("framereceived");
   await timed.clock.runFor(249);
-  assert.equal(await timed.locator("#pad").isEnabled(),true);
+  assert.equal(await timed.locator("#pad button").first().isEnabled(),true);
   assert.equal(await timed.locator("#frameWarning").isHidden(),true);
   await timed.clock.runFor(1);
   assert.equal(await timed.locator("#frameWarning").isVisible(),true);
-  assert.equal(await timed.locator("#pad").isEnabled(),true);
+  assert.equal(await timed.locator("#pad button").first().isEnabled(),true);
   await timed.clock.resume();
   await timed.close();
   await page.close();
