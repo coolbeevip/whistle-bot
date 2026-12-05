@@ -327,7 +327,7 @@ function disconnect(message = "") {
   $("sectors").hidden = true;
   $("connectStatus").textContent = message;
   $("connectCenter").textContent = message ? "重新连接" : "连接设备";
-  patrolRender(); render();
+  render();
   $("message").textContent = message;
 }
 
@@ -367,10 +367,7 @@ $("setup").onsubmit = event => {
     if (next.notice && !next.pilot_owner) requested = false;
     owned = requested && next.pilot_owner === true;
     state = next;
-    if (first) {
-      if ($("reportsPage").hidden) startPreview();
-      patrolRender();
-    }
+    if (first && !livePage.hidden) startPreview();
     lastStatus = performance.now();
     if (!owned && focused && !document.hidden && landscape.matches && !$("livePage").hidden &&
         !document.querySelector("dialog[open]") && next.pilot_owner === false &&

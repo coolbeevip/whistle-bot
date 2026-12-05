@@ -58,7 +58,7 @@ body.driving {overflow:hidden;background:#111c25}
 #driveCamera #cameraState {inset:auto auto var(--inset-y) 50%;transform:translateX(-50%);z-index:1;padding:4px 10px}
 .hud-top {position:absolute;inset:max(10px,env(safe-area-inset-top)) var(--inset-x) auto;display:flex;align-items:flex-start;gap:8px}
 #livePage .hud-button {background:var(--hud);color:white;border:1px solid #c8e5ff54}
-#exitDrive {right:0}
+#exitDrive {position:fixed;right:0;z-index:3}
 .panel-handle {
   position:absolute;top:50%;transform:translateY(-50%);width:44px;height:54px;
   display:grid;justify-items:end;align-items:center;padding:0;border:0;background:transparent;

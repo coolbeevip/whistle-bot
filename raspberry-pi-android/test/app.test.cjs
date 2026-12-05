@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const {chromium} = require("playwright");
 
-test("watch, reserve, steer without camera frames and reopen a patrol report", {timeout:45000}, async t => {
+test("watch, reserve, steer without camera frames and navigate between maps and driving", {timeout:45000}, async t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(),"pilot-camera-"));
   t.after(() => fs.rmSync(temp,{recursive:true,force:true}));
   const clock = path.join(temp,"timestamp");
@@ -62,7 +62,6 @@ test("watch, reserve, steer without camera frames and reopen a patrol report", {
     }
     return false;
   }), "live returns are painted on the mini scan");
-  assert.equal(await page.locator("#patrolProgress").isHidden(),true);
   await page.waitForFunction(() => !document.querySelector("#pad").disabled);
   assert.equal(packets.some(p=>p.op==="down"),false);
   const visitor = await browser.newPage({viewport:{width:844,height:390}});
@@ -123,24 +122,19 @@ test("watch, reserve, steer without camera frames and reopen a patrol report", {
   await page.locator("#menu .close").click();
   await page.waitForFunction(() => !document.querySelector("#pad").disabled);
   await page.locator("#exitDrive").click();
-  await page.getByRole("button",{name:"地图与巡检"}).click();
-  await page.locator("#start").click();
-  await page.locator("#assessment").click();
-  await page.locator("#normal").click();
-  await page.locator("#liveTitle").getByText("厨房").waitFor();
-  await page.locator("#assessment").click();
-  await page.locator("#note").fill("水槽旁有水");
-  await page.locator("#issue").click();
-  await page.locator("#liveTitle").getByText("玄关").waitFor();
-  await page.locator("#assessment").click();
-  await page.locator("#normal").click();
-  await page.locator("#reportBody").getByText("水槽旁有水").waitFor();
-  assert.ok(await page.locator("#reportBody img").count() > 0);
-  await page.reload();
-  await page.locator("#exitDrive").click();
-  await page.locator("#menu [data-target=reports]").click();
-  await page.locator("#reports button").click();
-  assert.ok(await page.locator("#reportBody").getByText("厨房 · 异常").isVisible());
+  assert.equal(await page.getByRole("button", {name:"地图与巡检"}).count(), 0);
+  await page.getByRole("button", {name:"地图", exact:true}).click();
+  await page.getByRole("heading", {name:"地图", exact:true}).waitFor();
+  assert.ok(await page.getByRole("button", {name:"自动探索建图"}).isVisible());
+  assert.ok(await page.getByRole("button", {name:"手动遥控建图"}).isVisible());
+  assert.ok(await page.getByRole("heading", {name:"已保存地图"}).isVisible());
+  for (const destination of ["计划", "记录", "地图", "驾驶"]) {
+    await page.getByRole("button", {name:"展开菜单"}).click();
+    await page.getByRole("dialog", {name:"菜单"}).getByRole("button", {name:destination, exact:true}).click();
+    if (destination === "驾驶") await pad.waitFor();
+    else await page.getByRole("heading", {name:destination === "记录" ? "巡检记录" : destination, exact:true}).waitFor();
+  }
+  assert.equal(packets.filter(p=>p.op==="down").length,downs);
 
   fs.writeFileSync(clock,"100");
   const timed = await browser.newPage({viewport:{width:844,height:390}});

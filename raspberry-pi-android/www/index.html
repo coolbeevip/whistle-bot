@@ -1,15 +1,10 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f5f7fa"><title>Whistle Pilot</title>
-<link rel="stylesheet" href="styles.css"><script src="app.js" defer></script><script src="patrol.js" defer></script></head>
+<link rel="stylesheet" href="styles.css"><script src="app.js" defer></script><script src="navigation.js" defer></script></head>
 <body><main><header><div class="brand"><b aria-hidden="true">W</b> Whistle Pilot</div><button id="device" class="pill">连接设备</button></header>
 <p id="message" role="status"></p>
-<section id="homePage"><small id="today"></small><h1>家庭巡检</h1>
-<div id="homeCamera"><div class="camera" id="camera"><div id="view"></div><button id="cameraState" aria-haspopup="dialog" aria-label="设置预览分辨率"></button><button id="expandCamera" aria-label="放大实时画面">放大</button></div></div>
-<div class="route-card"><div class="heading"><h2 id="routeTitle">全屋巡检</h2><button id="endEarly" hidden>提前结束</button><button id="editRoute">编辑路线</button></div>
-<p id="routeCount"></p><ol id="route"></ol><button id="start" class="primary">开始巡检</button></div>
-<div class="section-head"><h2>最近一次</h2><button id="allReports" class="text">全部记录</button></div><div id="recent"></div></section>
 <section id="livePage" hidden>
-<div id="driveCamera"></div>
+<div id="driveCamera"><div class="camera" id="camera"><div id="view"></div><button id="cameraState" aria-haspopup="dialog" aria-label="设置预览分辨率"></button></div></div>
 <canvas id="lidarScan" width="320" height="320" role="img" aria-label="实时雷达扫描，正前方朝上，内圈一米，外圈八米" hidden></canvas>
 <button type="button" id="swapView" aria-label="将雷达切到主画面" hidden></button>
 <div class="hud-top">
@@ -28,9 +23,7 @@
       </svg>
     </span>
   </div>
-  <div id="patrolProgress" class="hud-title" hidden><small id="liveContext"></small><h1 id="liveTitle"></h1></div>
 </div>
-<button id="exitDrive" class="panel-handle" aria-label="展开菜单" aria-haspopup="dialog" aria-controls="menu"></button>
 <p id="rotate" hidden>请横屏驾驶</p>
 <button id="connectCenter" class="primary">连接设备</button>
 <fieldset id="pad" aria-label="方向键" disabled>
@@ -50,17 +43,18 @@
 <button type="button" value="gear4" aria-pressed="false">G4</button>
 </fieldset>
 <p id="frameWarning" role="status" hidden>画面中断</p>
-<button id="assessment" class="hud-button" hidden>检查结果</button>
 </section>
-<dialog id="menu" aria-labelledby="menuTitle"><button class="panel-handle close" aria-label="收起菜单"></button><div class="panel-content"><h2 id="menuTitle">菜单</h2><div class="menu-items"><button data-target="home">地图与巡检</button><button data-target="plans">计划</button><button data-target="reports">记录</button><button id="settingsDevice">设备连接</button><button id="settingsResolution">预览分辨率</button></div></div></dialog>
+<button id="exitDrive" class="panel-handle" aria-label="展开菜单" aria-haspopup="dialog" aria-controls="menu"></button>
+<section id="mapsPage" hidden>
+  <h1>地图</h1>
+  <div class="pair"><button id="startAutoMap" disabled>自动探索建图</button><button id="startManualMap" disabled>手动遥控建图</button></div>
+  <h2>已保存地图</h2><div id="mapList"><p class="empty">暂无已保存地图</p></div>
+</section>
+<dialog id="menu" aria-labelledby="menuTitle"><button class="panel-handle close" aria-label="收起菜单"></button><div class="panel-content"><h2 id="menuTitle">菜单</h2><div class="menu-items"><button data-target="live">驾驶</button><button data-target="maps">地图</button><button data-target="plans">计划</button><button data-target="reports">记录</button><button id="settingsDevice">设备连接</button><button id="settingsResolution">预览分辨率</button></div></div></dialog>
 <section id="plansPage" hidden><h1>计划</h1><p>暂无定时计划</p></section>
-<dialog id="checkSheet"><div class="heading"><h2>检查结果</h2><button class="close" aria-label="关闭">×</button></div>
-<label for="note">现场备注</label><input id="note" maxlength="300" placeholder="发现异常时请填写"><div class="pair"><button id="issue">记录异常</button><button id="normal" class="primary">确认正常</button></div></dialog>
 <section id="reportsPage" hidden><small>保存在此手机</small><h1>巡检记录</h1><div id="reports"></div></section>
-<nav><button data-page="home" aria-current="page">巡检首页</button><button data-page="live">现场</button><button data-page="reports">记录</button></nav>
 <dialog id="resolutionSheet" aria-labelledby="resolutionTitle"><div class="heading"><h2 id="resolutionTitle">预览分辨率</h2><button class="close" aria-label="关闭">×</button></div>
 <div id="resolutions"><button value="320">320 × 180</button><button value="640">640 × 360</button><button value="1280">1280 × 720</button><button value="1920">1920 × 1080</button><button value="2592">2592 × 1944</button></div></dialog>
-<dialog id="cameraSheet" aria-labelledby="previewTitle"><div class="heading"><h2 id="previewTitle">实时画面</h2><button class="close" aria-label="关闭">×</button></div><div id="largeCamera"></div></dialog>
 <dialog id="deviceSheet" aria-labelledby="deviceTitle">
   <div class="heading"><h2 id="deviceTitle">设备连接</h2><button class="close" aria-label="关闭">×</button></div>
   <div class="device-list">
@@ -72,7 +66,5 @@
   </form>
   <button id="disconnect" hidden>断开连接</button><p id="connectStatus" role="status"></p>
 </dialog>
-<dialog id="routeSheet"><div class="heading"><h2>编辑巡检路线</h2><button class="close" aria-label="关闭">×</button></div><label for="rooms">按检查顺序填写，每行一个位置</label><textarea id="rooms" rows="5" maxlength="400"></textarea><p id="routeError"></p><button id="saveRoute" class="primary">保存路线</button></dialog>
-<dialog id="endSheet"><h2>结束本次巡检？</h2><p>已检查的位置会保存到报告，其余位置将标为未检查。</p><div class="pair"><button class="close">继续巡检</button><button id="confirmEnd">结束并保存</button></div></dialog>
 <dialog id="reportSheet"><div class="heading"><h2>巡检报告</h2><button class="close" aria-label="关闭">×</button></div><div id="reportBody"></div></dialog>
 </main></body></html>
