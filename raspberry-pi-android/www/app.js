@@ -67,6 +67,18 @@ function renderScan(ranges) {
   ctx.setTransform(size / 160, 0, 0, size / 160, 0, 0);
   ctx.clearRect(0, 0, 160, 160);
   const center = 80, radius = 65;
+  // The inner half spans 0–1 m; the outer half spans 1–8 m.
+  const rangeRadius = mm => radius / 2 * (mm <= 1000 ? mm / 1000 : 1 + (mm - 1000) / 7000);
+  const intermediateMeters = [2, 4, 6];
+  if (radarMain) {
+    ctx.strokeStyle = "#374f5a";
+    ctx.lineWidth = 0.4;
+    for (const meters of intermediateMeters) {
+      ctx.beginPath();
+      ctx.arc(center, center, rangeRadius(meters * 1000), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
   ctx.strokeStyle = "#53727d";
   ctx.lineWidth = 0.7;
   for (const r of [radius / 2, radius]) {
@@ -83,8 +95,7 @@ function renderScan(ranges) {
   ctx.fillStyle = "#89ffcd";
   ranges.forEach((mm, index) => {
     if (!Number.isFinite(mm) || mm < 100 || mm > 8000) return;
-    // Give nearby obstacles half the plot; the outer half spans 1 to 8 metres.
-    const r = radius / 2 * (mm <= 1000 ? mm / 1000 : 1 + (mm - 1000) / 7000);
+    const r = rangeRadius(mm);
     const angle = index * Math.PI / 90;
     ctx.fillRect(center + r * Math.sin(angle) - 1, center - r * Math.cos(angle) - 1, 2, 2);
   });
@@ -99,6 +110,15 @@ function renderScan(ranges) {
   ctx.textAlign = "right";
   ctx.fillText("1m", center + radius / 2 - 5 * labelScale, center - 4 * labelScale);
   ctx.fillText("8m", center + radius - 5 * labelScale, center - 4 * labelScale);
+  if (radarMain) {
+    ctx.fillStyle = "#bccfd7";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    for (const meters of intermediateMeters) {
+      ctx.fillText(meters + "m", center + 2 * labelScale, center - rangeRadius(meters * 1000) + 2 * labelScale);
+    }
+    ctx.textBaseline = "alphabetic";
+  }
 }
 
 function render() {

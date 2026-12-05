@@ -48,11 +48,11 @@ test("watch, reserve, steer without camera frames and reopen a patrol report", {
   const miniScan = await scan.boundingBox();
   await page.getByRole("button", {name:"将雷达切到主画面"}).click();
   const mainScan = await scan.boundingBox();
-  const miniCamera = await page.locator("#driveCamera #view img").boundingBox();
+  const miniCamera = await page.locator("#driveCamera").boundingBox();
   assert.ok(mainScan.width >= 840 && mainScan.height >= 385);
-  // The camera image sits inside a one-pixel frame.
-  assert.ok(Math.abs(miniCamera.x - miniScan.x) <= 1 && Math.abs(miniCamera.width - miniScan.width) <= 2);
-  assert.ok(miniCamera.height < miniCamera.width);
+  assert.deepEqual(miniCamera, miniScan);
+  assert.deepEqual(await page.locator("#swapView").boundingBox(), miniScan);
+  assert.equal(await page.locator("#driveCamera #view img").evaluate(img => getComputedStyle(img).objectFit), "contain");
   await page.getByRole("button", {name:"将摄像头切到主画面"}).click();
   assert.deepEqual(await scan.boundingBox(), miniScan);
   assert.ok(await scan.evaluate(canvas => {
