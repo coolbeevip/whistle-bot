@@ -42,16 +42,26 @@ function reportRow(run) {
   row.onclick = () => report(run);
   return row;
 }
+const sensors = document.querySelector(".sensor-tools");
+const drivingHud = document.querySelector("#livePage .hud-top");
+
 function page(name) {
   if (!$("mappingPage").hidden && state?.mapping?.owner && name !== "mapping") {
     mapCommand("map_pause");
   }
   leaveDriving();
   for (const key of ["live","maps","mapping","plans","reports"]) $(key+"Page").hidden = key !== name;
+  const destination = $(name+"Page");
+  $("radar").open = false;
+  (name === "live" ? drivingHud : destination.querySelector(".screen-head")).prepend(sensors);
+  for (const button of $("menu").querySelectorAll("[data-target]")) {
+    if (button.dataset.target === (name === "mapping" ? "maps" : name)) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
   document.body.classList.toggle("driving", name === "live");
   const showingMap = name === "mapping" || name === "maps";
   if (!showingMap) mapRequest = "";
-  if (state) mapCommand("map_view", {active:showingMap});
+  if (state) subscribeToMap(showingMap);
   if (name === "live" || name === "mapping") $(name+"Page").append(pad);
   pad.hidden = name === "mapping" && !manualMapDriving();
   if (name !== "live") stopPreview();

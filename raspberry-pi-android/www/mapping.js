@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 let mapRequest = "", savedMap = null, draftImage = null, renderedImage = null;
-let raster = null, selectedEntry = null;
+let raster = null, selectedEntry = null, mapViewStarted = 0;
 
 function mapCommand(op, fields = {}) {
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({op, browser_ms:Date.now(), ticket:state?.ticket, ...fields}));
   }
+}
+
+function subscribeToMap(active) {
+  mapViewStarted = active ? performance.now() : 0;
+  mapCommand("map_view", {active});
 }
 
 function manualMapDriving() {
@@ -17,9 +22,13 @@ function manualMapDriving() {
 function drawMap() {
   if (!raster || !renderedImage || $("mappingPage").hidden) return;
   const canvas = $("mapCanvas");
-  canvas.width = Math.round(canvas.clientWidth * devicePixelRatio);
-  canvas.height = Math.round(canvas.clientHeight * devicePixelRatio);
+  const width = Math.round(canvas.clientWidth * devicePixelRatio);
+  const height = Math.round(canvas.clientHeight * devicePixelRatio);
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   const ctx = canvas.getContext("2d");
+  ctx.resetTransform();
+  ctx.clearRect(0, 0, width, height);
   const scale = .88 * Math.min(canvas.width / raster.width, canvas.height / raster.height);
   const x = (canvas.width - raster.width * scale)/2, y = (canvas.height - raster.height * scale)/2;
   ctx.imageSmoothingEnabled = false;
@@ -53,7 +62,7 @@ function showRaster(image) {
   };
   next.src = "data:image/png;base64," + image.png;
 }
-window.addEventListener("resize", drawMap);
+new ResizeObserver(drawMap).observe($("mapCanvas"));
 
 function requestMap(op) {
   savedMap = null;
@@ -61,7 +70,8 @@ function requestMap(op) {
   mapCommand(op, {id:state?.mapping?.id});
 }
 
-function clearMapConnection() {
+function clearMapConnection(wasConnected) {
+  mapViewStarted = 0;
   mapRequest = "";
   selectedEntry = null;
   for (const id of ["mapOptions","nameMap","deleteMapSheet"]) $(id).close();
@@ -70,12 +80,22 @@ function clearMapConnection() {
   $("mapCanvas").width = $("mapCanvas").width;
   $("startManualMap").disabled = $("startAutoMap").disabled = true;
   for (const id of ["continueMap","finishMap","saveMap","resumeMap","previewDraft"]) $(id).hidden = true;
-  $("draftReason").textContent = $("mapReason").textContent = "控制连接已断开";
+  $("draftReason").textContent = $("mapReason").textContent = wasConnected ? "控制连接已断开" : "";
 }
 
 function receiveMap(next) {
   const m = next.mapping;
-  if (!m) return;
+  if (!m) {
+    if (!mapViewStarted) return;
+    const waiting = performance.now() - mapViewStarted < 1200;
+    const reason = waiting ? "正在读取建图状态…" : "当前车端服务未提供建图，请更新树莓派服务";
+    $("draftReason").textContent = $("mapReason").textContent = reason;
+    const list = $("mapList");
+    const empty = waiting ? "正在读取地图…" : "车端地图库不可用";
+    if (list.textContent !== empty) list.replaceChildren(element("p", empty, "empty"));
+    $("startAutoMap").disabled = $("startManualMap").disabled = true;
+    return;
+  }
   if (next.maps) {
     const rows = next.maps.map(entry => {
       const button = element("button",entry.name,"report-row");
@@ -122,7 +142,14 @@ function receiveMap(next) {
   $("resumeMap").hidden = !paused;
   $("resumeMap").disabled = !available;
   $("previewDraft").hidden = !preview && !paused;
-  $("draftReason").textContent = next.notice || m.reason;
+  let reason = next.notice || m.reason;
+  if (!reason && m.phase === "idle") {
+    if (!next.online) reason = "底盘离线";
+    else if (next.lidar?.status !== "live") reason = "等待实时雷达数据";
+    else if (!next.settled) reason = "等待小车停稳";
+    else if (next.drive_busy) reason = "底盘控制被占用";
+  }
+  $("draftReason").textContent = reason;
   if ($("mappingPage").hidden) return;
   $("mapTitle").textContent = savedMap ? savedMap.name : preview ? "地图草稿" : m.mode === "auto" ? "自动探索建图" : "手动遥控建图";
   $("mapReason").textContent = next.notice || (savedMap ? "" : m.reason);

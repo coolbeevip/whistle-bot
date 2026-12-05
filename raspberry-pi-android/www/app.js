@@ -315,8 +315,9 @@ function disconnect(message = "") {
   clearTimeout(opening);
   leaveDriving();
   const old = socket;
+  const wasConnected = !!state;
   socket = state = null;
-  clearMapConnection();
+  clearMapConnection(wasConnected);
   selectedGear = "gear1";
   for (const key of gearPad.children) key.setAttribute("aria-pressed", String(key.value === selectedGear));
   nextClaimAt = 0;
@@ -324,7 +325,7 @@ function disconnect(message = "") {
   stopPreview();
   $("setup").hidden = false;
   $("disconnect").hidden = true;
-  $("device").textContent = "连接设备";
+  $("device").hidden = false;
   $("sectors").hidden = true;
   $("connectStatus").textContent = message;
   $("connectCenter").textContent = message ? "重新连接" : "连接设备";
@@ -360,7 +361,7 @@ $("setup").onsubmit = event => {
     if (first) {
       clearTimeout(opening);
       saveHost(host);
-      $("device").textContent = next.demo ? "演示设备" : "设备在线";
+      $("device").hidden = true;
       $("deviceSheet").close();
       $("connectStatus").textContent = host;
     }
@@ -369,7 +370,7 @@ $("setup").onsubmit = event => {
     owned = requested && next.pilot_owner === true;
     state = next;
     if (first && !livePage.hidden) startPreview();
-    if (first && (!$("mapsPage").hidden || !$("mappingPage").hidden)) mapCommand("map_view", {active:true});
+    if (first && (!$("mapsPage").hidden || !$("mappingPage").hidden)) subscribeToMap(true);
     receiveMap(next);
     lastStatus = performance.now();
     if (!owned && focused && !document.hidden && landscape.matches && !$("livePage").hidden &&

@@ -131,6 +131,14 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   assert.ok(await page.getByRole("button", {name:"自动探索建图"}).isVisible());
   assert.ok(await page.getByRole("button", {name:"手动遥控建图"}).isVisible());
   assert.ok(await page.getByRole("heading", {name:"已保存地图"}).isVisible());
+  for (const viewport of [{width:640,height:320}, {width:844,height:390}]) {
+    await page.setViewportSize(viewport);
+    const modes = await page.locator(".map-modes").boundingBox();
+    const library = await page.locator(".map-library").boundingBox();
+    assert.ok(library.x >= modes.x + modes.width && Math.abs(library.y - modes.y) < 2);
+    assert.ok(library.y + library.height <= viewport.height);
+    assert.ok(await page.locator("#mapsPage #driveDevice").isVisible());
+  }
   for (const destination of ["计划", "记录", "地图", "驾驶"]) {
     await page.getByRole("button", {name:"展开菜单"}).click();
     await page.getByRole("dialog", {name:"菜单"}).getByRole("button", {name:destination, exact:true}).click();
@@ -148,6 +156,17 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("img", {name:"实时地图"}).waitFor();
   await page.locator("#pad:enabled").waitFor();
   const mapPad = await pad.boundingBox();
+  const mapCanvas = await page.locator("#mapCanvas").boundingBox();
+  assert.ok(mapCanvas.x >= mapPad.x + mapPad.width);
+  assert.ok(await page.locator("#mappingPage .map-legend").isVisible());
+  await page.waitForFunction(() => {
+    const canvas = document.getElementById("mapCanvas");
+    const {data} = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] === 240 && data[i + 3] === 255) return true;
+    }
+    return false;
+  });
   await page.mouse.move(mapPad.x + mapPad.width/2, mapPad.y+10);
   await page.mouse.down();
   await control.waitForEvent("framereceived", {predicate:moving, timeout:2000});
@@ -165,7 +184,7 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"继续建图"}).click();
   await page.getByRole("button", {name:"结束建图"}).click();
   await page.getByRole("button", {name:"保存地图"}).click();
-  await page.getByLabel("地图名称").fill("客厅");
+  await page.getByRole("textbox", {name:"地图名称"}).fill("客厅");
   await page.getByRole("button", {name:"确认保存"}).click();
   await page.getByRole("button", {name:"客厅", exact:true}).click();
   await page.getByRole("heading", {name:"客厅", exact:true}).waitFor();
@@ -173,7 +192,7 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"手动遥控建图"}).click();
   await page.getByRole("button", {name:"结束建图"}).click();
   await page.getByRole("button", {name:"保存地图"}).click();
-  await page.getByLabel("地图名称").fill("二楼");
+  await page.getByRole("textbox", {name:"地图名称"}).fill("二楼");
   await page.getByRole("button", {name:"确认保存"}).click();
   await page.getByRole("button", {name:"二楼", exact:true}).waitFor();
   await page.reload();
@@ -196,13 +215,13 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"结束建图"}).click();
   await page.getByRole("button", {name:"继续探索"}).waitFor();
   await page.getByRole("button", {name:"保存地图"}).click();
-  await page.getByLabel("地图名称").fill("走廊");
+  await page.getByRole("textbox", {name:"地图名称"}).fill("走廊");
   await page.getByRole("button", {name:"确认保存"}).click();
   await page.getByRole("button", {name:"走廊", exact:true}).waitFor();
 
   await page.getByRole("button", {name:"客厅的更多操作"}).click({timeout:3000});
   await page.getByRole("button", {name:"重命名", exact:true}).click();
-  await page.getByLabel("地图名称").fill("一楼");
+  await page.getByRole("textbox", {name:"地图名称"}).fill("一楼");
   await page.getByRole("button", {name:"确认保存"}).click();
   await page.getByRole("button", {name:"一楼", exact:true}).click();
   await page.getByRole("heading", {name:"一楼", exact:true}).waitFor();
@@ -221,6 +240,22 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"一楼",exact:true}).waitFor({state:"hidden"});
   await page.getByRole("button", {name:"走廊",exact:true}).click();
   await page.getByRole("heading", {name:"走廊", exact:true}).waitFor();
+  const legacy = await browser.newPage({viewport:{width:792,height:363}});
+  await legacy.routeWebSocket("**/control", socket => {
+    const server = socket.connectToServer();
+    server.onMessage(message => {
+      const status = JSON.parse(message.toString());
+      delete status.mapping;
+      socket.send(JSON.stringify(status));
+    });
+  });
+  await connect(legacy, false);
+  await legacy.locator("#exitDrive").click();
+  await legacy.locator('#menu [data-target="maps"]').click();
+  await legacy.locator("#mapsPage").getByText("当前车端服务未提供建图，请更新树莓派服务").waitFor();
+  assert.ok(await legacy.getByRole("button", {name:"手动遥控建图"}).isDisabled());
+  assert.ok(await legacy.getByText("控制连接已断开", {exact:true}).count() === 0);
+  await legacy.close();
   fs.writeFileSync(clock,"100");
   const timed = await browser.newPage({viewport:{width:844,height:390}});
   await timed.clock.install({time:new Date("2026-11-29T12:00:00Z")});
