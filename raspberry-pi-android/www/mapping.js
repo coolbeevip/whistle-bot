@@ -66,7 +66,7 @@ function clearMapConnection() {
   savedMap = draftImage = raster = renderedImage = null;
   $("mapList").replaceChildren(element("p","连接小车后可查看地图","empty"));
   $("mapCanvas").width = $("mapCanvas").width;
-  $("startManualMap").disabled = true;
+  $("startManualMap").disabled = $("startAutoMap").disabled = true;
   for (const id of ["continueMap","finishMap","saveMap","resumeMap","previewDraft"]) $(id).hidden = true;
   $("draftReason").textContent = $("mapReason").textContent = "控制连接已断开";
 }
@@ -87,7 +87,7 @@ function receiveMap(next) {
     savedMap = next.saved_map;
     page("mapping");
   }
-  if ((mapRequest === "map_manual" || mapRequest === "map_resume") && m.owner) {
+  if (["map_manual", "map_auto", "map_resume"].includes(mapRequest) && (m.owner || m.phase === "preview")) {
     mapRequest = "";
     page("mapping");
   }
@@ -99,15 +99,16 @@ function receiveMap(next) {
   if (next.notice) mapRequest = "";
   const paused = m.phase === "paused", preview = m.phase === "preview";
   const available = next.online && next.settled && !next.drive_busy && next.lidar?.status === "live";
-  $("startManualMap").disabled = !available || m.phase !== "idle";
+  $("startAutoMap").disabled = $("startManualMap").disabled = !available || m.phase !== "idle";
   $("resumeMap").hidden = !paused;
   $("resumeMap").disabled = !available;
   $("previewDraft").hidden = !preview && !paused;
   $("draftReason").textContent = next.notice || m.reason;
   if ($("mappingPage").hidden) return;
-  $("mapTitle").textContent = savedMap ? savedMap.name : preview ? "地图草稿" : "手动遥控建图";
+  $("mapTitle").textContent = savedMap ? savedMap.name : preview ? "地图草稿" : m.mode === "auto" ? "自动探索建图" : "手动遥控建图";
   $("mapReason").textContent = next.notice || (savedMap ? "" : m.reason);
-  $("continueMap").hidden = !!savedMap || !paused;
+  $("continueMap").textContent = preview && m.mode === "auto" ? "继续探索" : "继续建图";
+  $("continueMap").hidden = !!savedMap || !(paused || (preview && m.mode === "auto"));
   $("continueMap").disabled = !available;
   $("finishMap").hidden = !!savedMap || (!m.owner && !paused);
   $("saveMap").hidden = !!savedMap || !preview;
@@ -115,6 +116,7 @@ function receiveMap(next) {
   showRaster(savedMap?.image || draftImage);
 }
 
+$("startAutoMap").onclick = () => requestMap("map_auto");
 $("startManualMap").onclick = () => requestMap("map_manual");
 $("continueMap").onclick = $("resumeMap").onclick = () => requestMap("map_resume");
 $("previewDraft").onclick = () => {

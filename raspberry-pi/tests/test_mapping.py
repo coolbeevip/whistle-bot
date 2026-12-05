@@ -7,6 +7,7 @@ import unittest
 from chassis import Chassis, DEFAULTS
 from lidar import Lidar
 from mapping import Mapping, MapStore
+from room_course import room_scan
 
 
 class MappingTests(unittest.TestCase):
@@ -70,3 +71,100 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(self.mapping.reason, "控制连接中断")
         self.assertEqual(self.mapping.key, key)
         self.assertIsNone(self.drive.operator)
+
+    def test_closed_room_finishes_then_open_door_adds_floor_to_same_draft(self):
+        self.mapping.stop("preview", "")
+        self.mapping.save(self.mapping.key, "初始")
+        def scan(door_open):
+            ranges = []
+            for i in range(180):
+                angle = math.radians(i*2)
+                dx, dy = math.cos(angle), math.sin(angle)
+                walls = [1000 / max(abs(dx), 1e-8), 1000 / max(abs(dy), 1e-8)]
+                if door_open and dx > 0 and abs(1000*dy/dx) < 420:
+                    walls[0] = 1800/dx
+                ranges.append(round(min(walls)))
+            self.lidar.publish(front=ranges[0], right=ranges[45], rear=ranges[90],
+                               left=ranges[135], ranges_mm=ranges)
+        scan(False)
+        self.mapping.start("phone", self.now, mode="auto")
+        key = self.mapping.key
+        self.drive.operator_ready = True
+        for _ in range(120):
+            scan(False)
+            self.mapping.tick(self.now)
+            if self.mapping.phase == "preview":
+                break
+        self.assertEqual(self.mapping.phase, "preview")
+        self.assertNotIn((30, 0), self.mapping.grid.cells)
+        scan(True)
+        self.mapping.start("phone", self.now, resume=True)
+        self.assertEqual(self.mapping.key, key)
+        self.assertLess(self.mapping.grid.cells[30, 0], 0)
+
+    def test_auto_motion_requires_live_front_clearance_and_a_connected_operator(self):
+        self.mapping.stop("preview", "")
+        self.mapping.save(self.mapping.key, "初始")
+        ranges = [1000]*180
+        ranges[15:40] = [3500]*25
+        self.lidar.publish(front=1000, right=1000, rear=1000, left=1000, ranges_mm=ranges)
+        self.mapping.start("phone", self.now, mode="auto")
+        self.drive.operator_ready = True
+        for _ in range(200):
+            self.mapping.tick(self.now)
+            if self.drive.hold:
+                break
+        self.assertEqual(self.drive.hold, ("phone", "forward"))
+        self.drive.odom = None
+        self.mapping.tick(self.now)
+        self.assertEqual(self.mapping.reason, "定位丢失")
+        self.assertIsNone(self.drive.hold)
+        self.drive.odom = (0, 0, 0)
+        self.mapping.start("phone", self.now, resume=True)
+        self.assertEqual(self.mapping.mode, "auto")
+        self.mapping.tick(self.now + .7)
+        self.assertEqual(self.mapping.reason, "控制连接中断")
+        self.assertIsNone(self.drive.operator)
+        ranges[0] = 0
+        self.lidar.publish(front=1000, right=1000, rear=1000, left=1000, ranges_mm=ranges)
+        self.mapping.start("phone", self.now, resume=True)
+        self.drive.operator_ready = True
+        for _ in range(200):
+            self.mapping.tick(self.now)
+            if self.mapping.phase == "paused" or self.drive.hold:
+                break
+        self.assertEqual(self.mapping.reason, "前方净空不足或雷达缺测")
+        self.assertIsNone(self.drive.hold)
+
+    def test_autonomous_rover_sees_around_a_corner_and_stops_in_preview(self):
+        self.mapping.stop("preview", "")
+        self.mapping.save(self.mapping.key, "初始")
+        x = y = yaw = 0.
+        for step in range(1600):
+            now = self.now + step * .05
+            self.drive.odom = (x, y, yaw)
+            self.drive.odom_at = now
+            if step % 2 == 0:
+                ranges = room_scan(x, y, yaw)
+                self.lidar.publish(front=ranges[0], right=ranges[45], rear=ranges[90],
+                                   left=ranges[135], ranges_mm=ranges)
+                self.lidar.sample_at = now
+            if step == 0:
+                self.mapping.start("phone", now, mode="auto")
+                self.assertNotIn((21, 45), self.mapping.grid.cells)
+                self.drive.operator_ready = True
+            self.mapping.keep("phone", now)
+            self.mapping.tick(now)
+            if self.mapping.phase != "running":
+                break
+            if self.drive.hold:
+                direction = self.drive.hold[1]
+                if direction == "forward":
+                    x += 5 * math.cos(yaw)
+                    y += 5 * math.sin(yaw)
+                else:
+                    yaw += .03 if direction == "left" else -.03
+        self.assertEqual(self.mapping.phase, "preview")
+        self.assertGreater(x, 0)
+        self.assertLess(self.mapping.grid.cells[21, 45], 0)
+        self.assertIsNone(self.drive.hold)

@@ -52,7 +52,10 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   assert.ok(mainScan.width >= 840 && mainScan.height >= 385);
   assert.deepEqual(miniCamera, miniScan);
   assert.deepEqual(await page.locator("#swapView").boundingBox(), miniScan);
-  assert.equal(await page.locator("#driveCamera #view img").evaluate(img => getComputedStyle(img).objectFit), "contain");
+  await page.waitForFunction(() => {
+    const image = document.querySelector("#driveCamera #view img");
+    return image && getComputedStyle(image).objectFit === "contain";
+  });
   await page.getByRole("button", {name:"将摄像头切到主画面"}).click();
   assert.deepEqual(await scan.boundingBox(), miniScan);
   assert.ok(await scan.evaluate(canvas => {
@@ -166,6 +169,21 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"确认保存"}).click();
   await page.getByRole("button", {name:"客厅", exact:true}).click();
   await page.getByRole("heading", {name:"客厅", exact:true}).waitFor();
+  await menu("地图");
+  await page.getByRole("button", {name:"自动探索建图"}).click();
+  await page.getByRole("heading", {name:"自动探索建图"}).waitFor();
+  assert.ok(await pad.isHidden());
+  await control.waitForEvent("framereceived", {predicate:moving, timeout:5000});
+  await menu("驾驶");
+  await menu("地图");
+  await page.getByRole("button", {name:"继续建图"}).click();
+  await page.getByRole("button", {name:"结束建图"}).click();
+  await page.getByRole("button", {name:"继续探索"}).waitFor();
+  await page.getByRole("button", {name:"保存地图"}).click();
+  await page.getByLabel("地图名称").fill("走廊");
+  await page.getByRole("button", {name:"确认保存"}).click();
+  await page.getByRole("button", {name:"走廊", exact:true}).waitFor();
+
   fs.writeFileSync(clock,"100");
   const timed = await browser.newPage({viewport:{width:844,height:390}});
   await timed.clock.install({time:new Date("2026-11-29T12:00:00Z")});

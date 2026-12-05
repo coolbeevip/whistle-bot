@@ -2,6 +2,7 @@
 """Loopback-only integration bench. No serial port or camera is opened."""
 import argparse
 import asyncio
+import math
 import os
 import socket
 from pathlib import Path
@@ -14,6 +15,9 @@ from aiohttp import web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "raspberry-pi"))
+sys.path.insert(0, str(HERE.parents[1] / "raspberry-pi" / "tests"))
+from room_course import room_scan
+
 JPEG = (HERE / "fixtures" / "camera.jpg").read_bytes()
 
 
@@ -29,9 +33,9 @@ async def pilot_page(request):
 
 async def simulation(app):
     service.drive.online = service.drive.settled = True
-    x = heading = 0.0
+    x = y = heading = 0.0
     async def tick():
-        nonlocal x, heading
+        nonlocal x, y, heading
         while True:
             drive = service.drive
             if drive.operator and time.monotonic() >= drive.operator_deadline:
@@ -41,17 +45,22 @@ async def simulation(app):
                 drive.release(drive.hold[0])
             drive.settled = drive.hold is None
             if drive.hold:
-                if drive.hold[1] == "forward":
-                    x += 10
-                elif drive.hold[1] == "left":
-                    heading += .03
-            drive.odom = x, 0, heading
+                direction = drive.hold[1]
+                if direction in ("forward", "reverse"):
+                    distance = 5 if direction == "forward" else -5
+                    x += distance * math.cos(heading)
+                    y += distance * math.sin(heading)
+                elif direction in ("left", "right"):
+                    heading += .03 if direction == "left" else -.03
+            drive.odom = x, y, heading
             drive.odom_frame = 1, 1, 1
             drive.odom_at = time.monotonic()
             if app["demo_lidar"]:
-                ranges = [0] * 180
-                ranges[0], ranges[45], ranges[135] = 800, 1200, 650
-                service.lidar.publish(front=800, right=1200, rear=None, left=650, ranges_mm=ranges)
+                ranges = room_scan(x, y, heading)
+                sectors = [min((ranges[(center+i)%180] for i in range(-22,23)
+                                if ranges[(center+i)%180]), default=None) for center in (0,45,90,135)]
+                service.lidar.publish(front=sectors[0], right=sectors[1], rear=sectors[2],
+                                      left=sectors[3], ranges_mm=ranges)
             await asyncio.sleep(.05)
     worker = asyncio.create_task(tick())
     mapper = asyncio.create_task(service.update_mapping())

@@ -78,12 +78,12 @@ async def message(client, data, when):
     if isinstance(op, str) and op.startswith("map_"):
         if not fresh and op not in ("map_pause", "map_finish"):
             raise ValueError("操作已过期，请重试")
-        if op in ("map_manual", "map_resume"):
+        if op in ("map_manual", "map_auto", "map_resume"):
             if not peer.get("map_view") or (op == "map_resume" and data.get("id") != mapping.key):
                 raise ValueError("请重新打开当前草稿")
             if auto.task:
                 raise ValueError("底盘被占用")
-            mapping.start(client, now, resume=op == "map_resume")
+            mapping.start(client, now, resume=op == "map_resume", mode="auto" if op == "map_auto" else "manual")
         elif op == "map_keep":
             mapping.keep(client, now)
             return
@@ -348,7 +348,11 @@ async def maintenance():
 async def update_mapping():
     while True:
         owner = mapping.owner
-        mapping.tick(time.monotonic())
+        try:
+            mapping.tick(time.monotonic())
+        except Exception:
+            logging.exception("Mapping update failed")
+            mapping.stop("paused", "建图数据异常")
         if owner and not mapping.owner:
             lift(owner, stamp(), "mapping_stopped")
         await asyncio.sleep(.05)
