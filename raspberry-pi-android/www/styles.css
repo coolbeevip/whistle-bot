@@ -67,6 +67,11 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
 .sensor-icon img {width:22px;height:22px}
 .sensor-icon[data-connected=false] .sensor-on,.sensor-icon[data-connected=true] .sensor-off {display:none}
 #radar {position:relative}
+#lidarScan {
+  position:absolute;top:max(12px,env(safe-area-inset-top));right:calc(var(--inset-x) + 56px);
+  width:min(33vh,150px,30vw);height:auto;pointer-events:none;
+  border:1px solid #afcdd755;border-radius:12px;background:rgba(9,27,38,.90);
+}
 .radar-panel {position:absolute;left:0;top:100%;width:150px;padding:12px;margin-top:4px;background:var(--hud);border-radius:10px;font-size:14px}
 #livePage #pad {
   display:grid;position:absolute;left:var(--inset-x);bottom:var(--inset-y);margin:0;

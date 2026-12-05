@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Read X3 Pro scans and publish the latest four sector distances."""
+"""Read X3 Pro scans and publish polar ranges and four sector distances."""
 import asyncio
 import logging
 import math
@@ -45,6 +45,7 @@ class ScanDecoder:
     def __init__(self):
         self.buffer = bytearray()
         self.sectors = None
+        self.ranges = None
         self.started = 0.0
 
     def feed(self, data):
@@ -53,9 +54,10 @@ class ScanDecoder:
             if new_turn:
                 now = time.monotonic()
                 if self.sectors is not None and now - self.started < 1:
-                    yield self.sectors
+                    yield self.sectors, self.ranges
                 self.started = now
                 self.sectors = dict.fromkeys(("front", "right", "rear", "left"))
+                self.ranges = [0] * 180  # Clockwise 2-degree bins. Zero means no return.
             if self.sectors is None:
                 continue
             step = ((last - first) % 360) / max(1, len(samples) - 1)
@@ -64,6 +66,10 @@ class ScanDecoder:
                 if 100 <= mm <= 8000:
                     correction = math.degrees(math.atan(21.8 * (1 / mm - 1 / 155.3)))
                     angle = first + index * step + correction
+                    bin_index = int((angle + 1) % 360 // 2)
+                    previous = self.ranges[bin_index]
+                    if not previous or mm < previous:
+                        self.ranges[bin_index] = round(mm)
                     sector = ("front", "right", "rear", "left")[int((angle + 45) % 360 // 90)]
                     if self.sectors[sector] is None or mm < self.sectors[sector]:
                         self.sectors[sector] = mm
@@ -72,6 +78,7 @@ class ScanDecoder:
 class Lidar:
     def __init__(self):
         self.sectors = None
+        self.ranges = None
         self.sample_at = 0.0
 
     async def run(self):
@@ -87,14 +94,14 @@ class Lidar:
                 with port:
                     decoder = ScanDecoder()
                     while True:
-                        for sectors in decoder.feed(port.read(4096)):
-                            self.publish(**sectors)
+                        for sectors, ranges in decoder.feed(port.read(4096)):
+                            self.publish(**sectors, ranges_mm=ranges)
                         await asyncio.sleep(.025)
             except OSError as exc:
                 logging.debug("Lidar serial unavailable: %s", exc)
                 await asyncio.sleep(1)
 
-    def publish(self, *, front, right, rear, left):
+    def publish(self, *, front, right, rear, left, ranges_mm=None):
         """Nearest distance in millimetres per sector; None means no valid return."""
         sample = dict(front=front, right=right, rear=rear, left=left)
         for distance in sample.values():
@@ -102,6 +109,7 @@ class Lidar:
                                          or not math.isfinite(distance) or distance < 0):
                 raise ValueError("Invalid lidar distance")
         self.sectors = sample
+        self.ranges = ranges_mm
         self.sample_at = time.monotonic()
 
     def snapshot(self, now):
@@ -109,4 +117,7 @@ class Lidar:
             return {"status": "unavailable"}
         if now - self.sample_at > 1:
             return {"status": "stale"}
-        return {"status": "live", "sectors_mm": self.sectors.copy()}
+        snapshot = {"status": "live", "sectors_mm": self.sectors.copy()}
+        if self.ranges is not None:
+            snapshot["ranges_mm"] = self.ranges.copy()
+        return snapshot

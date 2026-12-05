@@ -39,7 +39,9 @@ async def simulation(app):
                 drive.release(drive.hold[0])
             drive.settled = drive.hold is None
             if app["demo_lidar"]:
-                service.lidar.publish(front=800, right=1200, rear=None, left=650)
+                ranges = [0] * 180
+                ranges[0], ranges[45], ranges[135] = 800, 1200, 650
+                service.lidar.publish(front=800, right=1200, rear=None, left=650, ranges_mm=ranges)
             await asyncio.sleep(.05)
     worker = asyncio.create_task(tick())
     yield

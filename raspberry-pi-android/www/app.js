@@ -36,6 +36,50 @@ function fresh() {
   return state && performance.now() - lastStatus < 300;
 }
 
+let drawnRanges;
+function renderScan(ranges) {
+  const canvas = $("lidarScan");
+  canvas.hidden = !Array.isArray(ranges) || ranges.length !== 180;
+  if (canvas.hidden || drawnRanges === ranges) return;
+  drawnRanges = ranges;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.clearRect(0, 0, 160, 160);
+  const center = 80, radius = 65;
+  ctx.strokeStyle = "#53727d";
+  ctx.lineWidth = 0.7;
+  for (const r of [radius / 2, radius]) {
+    ctx.beginPath();
+    ctx.arc(center, center, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(center - radius, center);
+  ctx.lineTo(center + radius, center);
+  ctx.moveTo(center, center - radius);
+  ctx.lineTo(center, center + radius);
+  ctx.stroke();
+  ctx.fillStyle = "#89ffcd";
+  ranges.forEach((mm, index) => {
+    if (!Number.isFinite(mm) || mm < 100 || mm > 8000) return;
+    // Give nearby obstacles half the plot; the outer half spans 1 to 8 metres.
+    const r = radius / 2 * (mm <= 1000 ? mm / 1000 : 1 + (mm - 1000) / 7000);
+    const angle = index * Math.PI / 90;
+    ctx.fillRect(center + r * Math.sin(angle) - 1, center - r * Math.cos(angle) - 1, 2, 2);
+  });
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.moveTo(center, center - 5);
+  ctx.lineTo(center + 3, center + 3);
+  ctx.lineTo(center - 3, center + 3);
+  ctx.fill();
+  ctx.fillStyle = "#d3e4ea";
+  ctx.font = "11px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("前", center, 12);
+  ctx.fillText("内圈 1 m  ·  外圈 8 m", center, 156);
+}
+
 function render() {
   if (!inputReady()) {
     if (owned && pointer != null) suspendedPointer = pointer;
@@ -56,6 +100,7 @@ function render() {
     state.drive_busy ? (held ? "行驶中" : "占用中") : "就绪";
   const lidar = state?.lidar;
   const radarConnected = lidar?.status === "live" && fresh();
+  renderScan(radarConnected ? lidar.ranges_mm : null);
   const radar = radarConnected ? "实时" :
     lidar?.status === "stale" || lidar?.status === "live" ? "数据过期" : "未连接";
   $("driveDevice").dataset.connected = String(!!state?.online);

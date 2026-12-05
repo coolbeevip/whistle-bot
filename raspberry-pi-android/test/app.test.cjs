@@ -43,6 +43,15 @@ test("watch, reserve, steer without camera frames and reopen a patrol report", {
     assert.equal(await tab.locator("#cameraState").innerText(),"640 × 360");
   }
   await connect(page);
+  const scan = page.locator("#lidarScan");
+  await scan.waitFor();
+  assert.ok(await scan.evaluate(canvas => {
+    const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === 137 && pixels[i + 1] === 255 && pixels[i + 2] === 205) return true;
+    }
+    return false;
+  }), "live returns are painted on the mini scan");
   assert.equal(await page.locator("#patrolProgress").isHidden(),true);
   await page.waitForFunction(() => !document.querySelector("#pad").disabled);
   assert.equal(packets.some(p=>p.op==="down"),false);
