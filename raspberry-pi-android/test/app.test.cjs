@@ -170,6 +170,22 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"客厅", exact:true}).click();
   await page.getByRole("heading", {name:"客厅", exact:true}).waitFor();
   await menu("地图");
+  await page.getByRole("button", {name:"手动遥控建图"}).click();
+  await page.getByRole("button", {name:"结束建图"}).click();
+  await page.getByRole("button", {name:"保存地图"}).click();
+  await page.getByLabel("地图名称").fill("二楼");
+  await page.getByRole("button", {name:"确认保存"}).click();
+  await page.getByRole("button", {name:"二楼", exact:true}).waitFor();
+  await page.reload();
+  await page.getByRole("button", {name:"连接设备",exact:true}).first().click();
+  await page.locator("#saved button").first().click();
+  await page.locator("#deviceSheet").waitFor({state:"hidden"});
+  await menu("地图");
+  for (const name of ["客厅","二楼"]) {
+    await page.getByRole("button", {name, exact:true}).click();
+    await page.getByRole("heading", {name, exact:true}).waitFor();
+    await menu("地图");
+  }
   await page.getByRole("button", {name:"自动探索建图"}).click();
   await page.getByRole("heading", {name:"自动探索建图"}).waitFor();
   assert.ok(await pad.isHidden());
@@ -184,6 +200,27 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"确认保存"}).click();
   await page.getByRole("button", {name:"走廊", exact:true}).waitFor();
 
+  await page.getByRole("button", {name:"客厅的更多操作"}).click({timeout:3000});
+  await page.getByRole("button", {name:"重命名", exact:true}).click();
+  await page.getByLabel("地图名称").fill("一楼");
+  await page.getByRole("button", {name:"确认保存"}).click();
+  await page.getByRole("button", {name:"一楼", exact:true}).click();
+  await page.getByRole("heading", {name:"一楼", exact:true}).waitFor();
+  await menu("地图");
+  for (const choice of ["取消", "确认删除"]) {
+    await page.getByRole("button", {name:"一楼的更多操作"}).click();
+    await page.getByRole("button", {name:"删除", exact:true}).click();
+    const confirm = page.getByRole("dialog", {name:"删除「一楼」？"});
+    await confirm.getByRole("button", {name:choice, exact:true}).click();
+    if (choice === "取消") {
+      await page.getByRole("button", {name:"一楼", exact:true}).click();
+      await page.getByRole("heading", {name:"一楼", exact:true}).waitFor();
+      await menu("地图");
+    }
+  }
+  await page.getByRole("button", {name:"一楼",exact:true}).waitFor({state:"hidden"});
+  await page.getByRole("button", {name:"走廊",exact:true}).click();
+  await page.getByRole("heading", {name:"走廊", exact:true}).waitFor();
   fs.writeFileSync(clock,"100");
   const timed = await browser.newPage({viewport:{width:844,height:390}});
   await timed.clock.install({time:new Date("2026-11-29T12:00:00Z")});

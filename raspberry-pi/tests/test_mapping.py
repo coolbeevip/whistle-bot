@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import math
+import sqlite3
+from contextlib import closing
 import tempfile
 import time
 import unittest
@@ -168,3 +170,31 @@ class MappingTests(unittest.TestCase):
         self.assertGreater(x, 0)
         self.assertLess(self.mapping.grid.cells[21, 45], 0)
         self.assertIsNone(self.drive.hold)
+
+    def test_failed_and_retried_save_only_changes_the_selected_map_once(self):
+        store = self.mapping.store
+        store.save("first", "一楼", self.mapping.grid)
+        store.save("second", "二楼", self.mapping.grid)
+        original, other = store.read("first"), store.read("second")
+        self.observe((250, 0, 0))
+        self.mapping.tick(self.now)
+        with closing(store.connection()) as db:
+            db.execute("CREATE TRIGGER reject_receipt BEFORE INSERT ON map_saves "
+                       "BEGIN SELECT RAISE(ABORT, 'cannot finish save'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            store.save("rescan", "一楼", self.mapping.grid, target="first")
+        self.assertEqual(store.read("first"), original)
+        with closing(store.connection()) as db:
+            db.execute("DROP TRIGGER reject_receipt")
+        store.save("rescan", "一楼", self.mapping.grid, target="first")
+        saved = store.read("first")
+        self.assertNotEqual(saved["image"], original["image"])
+        store.rename("first", "一层")
+        self.observe((500, 0, 0))
+        self.mapping.tick(self.now)
+        store.save("rescan", "一楼", self.mapping.grid, target="first")
+        self.assertEqual(store.read("first"), {**saved, "name":"一层"})
+        self.assertEqual(store.read("second"), other)
+        store.delete("first")
+        store.save("first", "一楼", self.mapping.grid)
+        self.assertEqual(store.entries(), [{"id":"second", "name":"二楼"}])

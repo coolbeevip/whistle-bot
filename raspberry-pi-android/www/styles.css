@@ -186,3 +186,6 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
 #mapActions {position:absolute;right:max(18px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));display:flex;gap:8px}
 #mapsPage .pair {margin-bottom:24px}
 #mapList {margin-top:8px}
+
+.map-row {display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.map-row .report-row {flex:1;min-width:0;margin:0;overflow-wrap:anywhere}

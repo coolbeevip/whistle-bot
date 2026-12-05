@@ -61,6 +61,14 @@
     <button id="saveMap" hidden>保存地图</button>
   </div>
 </section>
+<dialog id="mapOptions" aria-labelledby="mapOptionsTitle">
+  <h2 id="mapOptionsTitle"></h2><div class="menu-items">
+    <button id="renameMap">重命名</button><button id="deleteMap">删除</button><button class="close">取消</button>
+  </div>
+</dialog>
+<dialog id="deleteMapSheet" aria-labelledby="deleteMapTitle">
+  <h2 id="deleteMapTitle"></h2><div class="pair"><button class="close">取消</button><button id="confirmDeleteMap">确认删除</button></div>
+</dialog>
 <dialog id="nameMap"><form id="mapNameForm"><label for="mapName">地图名称</label><input id="mapName" required><div class="pair"><button type="button" class="close">取消</button><button class="primary">确认保存</button></div></form></dialog>
 <dialog id="menu" aria-labelledby="menuTitle"><button class="panel-handle close" aria-label="收起菜单"></button><div class="panel-content"><h2 id="menuTitle">菜单</h2><div class="menu-items"><button data-target="live">驾驶</button><button data-target="maps">地图</button><button data-target="plans">计划</button><button data-target="reports">记录</button><button id="settingsDevice">设备连接</button><button id="settingsResolution">预览分辨率</button></div></div></dialog>
 <section id="plansPage" hidden><h1>计划</h1><p>暂无定时计划</p></section>

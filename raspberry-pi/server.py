@@ -93,6 +93,12 @@ async def message(client, data, when):
                 mapping.stop("paused" if op == "map_pause" else "preview", "已切换到驾驶" if op == "map_pause" else "")
         elif op == "map_save":
             mapping.save(data.get("id"), data.get("name"))
+        elif op == "map_rename":
+            mapping.store.rename(data.get("id"), data.get("name"))
+            mapping.library_version += 1
+        elif op == "map_delete":
+            mapping.store.delete(data.get("id"))
+            mapping.library_version += 1
         elif op == "map_open":
             peer["saved_map"] = mapping.store.read(data.get("id"))
         peer["notice"] = ""

@@ -123,6 +123,7 @@ class MapStore:
         self.directory.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.directory / "maps.sqlite", timeout=0)
         db.execute("CREATE TABLE IF NOT EXISTS maps (id TEXT PRIMARY KEY, name TEXT NOT NULL, image TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS map_saves (draft_id TEXT PRIMARY KEY)")
         return db
 
     def entries(self):
@@ -136,11 +137,37 @@ class MapStore:
             raise ValueError("地图不存在")
         return dict(id=key, name=row[0], image=json.loads(row[1]))
 
-    def save(self, key, name, grid):
-        if not isinstance(name, str) or not name.strip():
+    @staticmethod
+    def name(value):
+        if not isinstance(value, str) or not value.strip():
             raise ValueError("请输入地图名称")
+        return value.strip()
+
+    def was_saved(self, key):
+        with closing(self.connection()) as db:
+            return bool(db.execute("SELECT 1 FROM map_saves WHERE draft_id=?", (key,)).fetchone())
+
+    def save(self, key, name, grid, *, target=None):
+        name = self.name(name)
         with closing(self.connection()) as db, db:
-            db.execute("INSERT INTO maps VALUES (?,?,?)", (key, name.strip(), json.dumps(grid.snapshot())))
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM map_saves WHERE draft_id=?", (key,)).fetchone():
+                return
+            image = json.dumps(grid.snapshot())
+            if target is None:
+                db.execute("INSERT INTO maps VALUES (?,?,?)", (key, name, image))
+            elif not db.execute("UPDATE maps SET image=? WHERE id=?", (image, target)).rowcount:
+                raise ValueError("地图不存在")
+            db.execute("INSERT INTO map_saves VALUES (?)", (key,))
+
+    def rename(self, key, name):
+        with closing(self.connection()) as db, db:
+            if not db.execute("UPDATE maps SET name=? WHERE id=?", (self.name(name), key)).rowcount:
+                raise ValueError("地图不存在")
+
+    def delete(self, key):
+        with closing(self.connection()) as db, db:
+            db.execute("DELETE FROM maps WHERE id=?", (key,))
 
 
 class Mapping:
@@ -241,6 +268,8 @@ class Mapping:
 
     def save(self, key, name):
         if self.phase != "preview" or key != self.key:
+            if self.store.was_saved(key):
+                return
             raise ValueError("请先结束当前建图")
         self.store.save(key, name, self.grid)
         self.phase = "idle"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 let mapRequest = "", savedMap = null, draftImage = null, renderedImage = null;
-let raster = null;
+let raster = null, selectedEntry = null;
 
 function mapCommand(op, fields = {}) {
   if (socket?.readyState === WebSocket.OPEN) {
@@ -63,6 +63,8 @@ function requestMap(op) {
 
 function clearMapConnection() {
   mapRequest = "";
+  selectedEntry = null;
+  for (const id of ["mapOptions","nameMap","deleteMapSheet"]) $(id).close();
   savedMap = draftImage = raster = renderedImage = null;
   $("mapList").replaceChildren(element("p","连接小车后可查看地图","empty"));
   $("mapCanvas").width = $("mapCanvas").width;
@@ -78,11 +80,28 @@ function receiveMap(next) {
     const rows = next.maps.map(entry => {
       const button = element("button",entry.name,"report-row");
       button.onclick = () => mapCommand("map_open", {id:entry.id});
-      return button;
+      const more = element("button","更多");
+      more.setAttribute("aria-label", entry.name + "的更多操作");
+      more.onclick = () => {
+        selectedEntry = entry;
+        $("mapOptionsTitle").textContent = entry.name;
+        $("mapOptions").showModal();
+      };
+      const row = element("div","","map-row");
+      row.append(button, more);
+      return row;
     });
     $("mapList").replaceChildren(...(rows.length ? rows : [element("p","暂无已保存地图","empty")]));
   }
   if (next.map_image) draftImage = next.map_image;
+  if (savedMap && next.maps) {
+    const current = next.maps.find(entry => entry.id === savedMap.id);
+    if (current) savedMap.name = current.name;
+    else {
+      savedMap = null;
+      if (!$("mappingPage").hidden) page("maps");
+    }
+  }
   if (next.saved_map) {
     savedMap = next.saved_map;
     page("mapping");
@@ -129,14 +148,36 @@ $("finishMap").onclick = () => {
   mapCommand("map_finish", {id:state?.mapping?.id});
 };
 $("saveMap").onclick = () => {
+  selectedEntry = null;
   $("mapName").value = "";
   $("nameMap").showModal();
+};
+$("renameMap").onclick = () => {
+  $("mapOptions").close();
+  $("mapName").value = selectedEntry.name;
+  $("nameMap").showModal();
+  $("mapName").select();
+};
+$("deleteMap").onclick = () => {
+  $("mapOptions").close();
+  $("deleteMapTitle").textContent = "删除「" + selectedEntry.name + "」？";
+  $("deleteMapSheet").showModal();
+};
+$("confirmDeleteMap").onclick = () => {
+  mapCommand("map_delete", {id:selectedEntry.id});
+  selectedEntry = null;
+  $("deleteMapSheet").close();
 };
 $("mapNameForm").onsubmit = event => {
   event.preventDefault();
   const name = $("mapName").value.trim();
   if (!name) return;
-  mapRequest = "map_save";
-  mapCommand("map_save", {id:state?.mapping?.id, name});
+  if (selectedEntry) {
+    mapCommand("map_rename", {id:selectedEntry.id, name});
+    selectedEntry = null;
+  } else {
+    mapRequest = "map_save";
+    mapCommand("map_save", {id:state?.mapping?.id, name});
+  }
   $("nameMap").close();
 };
