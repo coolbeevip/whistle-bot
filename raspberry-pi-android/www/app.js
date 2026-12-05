@@ -36,7 +36,7 @@ function fresh() {
   return state && performance.now() - lastStatus < 300;
 }
 
-let drawnRanges, drawnLabelScale, preferRadar = false;
+let drawnRanges, drawnDetailScale, preferRadar = false;
 const livePage = $("livePage");
 const swapView = $("swapView");
 swapView.onclick = () => {
@@ -58,9 +58,9 @@ function renderScan(ranges) {
   const size = radarMain ? Math.max(320, Math.round(Math.min(innerWidth, innerHeight) * devicePixelRatio)) : 320;
   if (livePage.hidden) return;
   // The camera thumbnail has the same content width as the small radar canvas.
-  const labelScale = radarMain ? $("driveCamera").clientWidth / Math.min(canvas.clientWidth, canvas.clientHeight) : 1;
-  if (drawnRanges === ranges && canvas.width === size && drawnLabelScale === labelScale) return;
-  drawnLabelScale = labelScale;
+  const detailScale = radarMain ? $("driveCamera").clientWidth / Math.min(canvas.clientWidth, canvas.clientHeight) : 1;
+  if (drawnRanges === ranges && canvas.width === size && drawnDetailScale === detailScale) return;
+  drawnDetailScale = detailScale;
   if (canvas.width !== size) canvas.width = canvas.height = size;
   drawnRanges = ranges;
   const ctx = canvas.getContext("2d");
@@ -93,12 +93,17 @@ function renderScan(ranges) {
   ctx.lineTo(center, center + radius);
   ctx.stroke();
   ctx.fillStyle = "#89ffcd";
+  const dotRadius = detailScale;
+  ctx.beginPath();
   ranges.forEach((mm, index) => {
     if (!Number.isFinite(mm) || mm < 100 || mm > 8000) return;
     const r = rangeRadius(mm);
     const angle = index * Math.PI / 90;
-    ctx.fillRect(center + r * Math.sin(angle) - 1, center - r * Math.cos(angle) - 1, 2, 2);
+    const x = center + r * Math.sin(angle), y = center - r * Math.cos(angle);
+    ctx.moveTo(x + dotRadius, y);
+    ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
   });
+  ctx.fill();
   ctx.fillStyle = "#fff";
   ctx.beginPath();
   ctx.moveTo(center, center - 5);
@@ -106,16 +111,16 @@ function renderScan(ranges) {
   ctx.lineTo(center - 3, center + 3);
   ctx.fill();
   ctx.fillStyle = "#d3e4ea";
-  ctx.font = `${11 * labelScale}px sans-serif`;
+  ctx.font = `${11 * detailScale}px sans-serif`;
   ctx.textAlign = "right";
-  ctx.fillText("1m", center + radius / 2 - 5 * labelScale, center - 4 * labelScale);
-  ctx.fillText("8m", center + radius - 5 * labelScale, center - 4 * labelScale);
+  ctx.fillText("1m", center + radius / 2 - 5 * detailScale, center - 4 * detailScale);
+  ctx.fillText("8m", center + radius - 5 * detailScale, center - 4 * detailScale);
   if (radarMain) {
     ctx.fillStyle = "#bccfd7";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     for (const meters of intermediateMeters) {
-      ctx.fillText(meters + "m", center + 2 * labelScale, center - rangeRadius(meters * 1000) + 2 * labelScale);
+      ctx.fillText(meters + "m", center + 2 * detailScale, center - rangeRadius(meters * 1000) + 2 * detailScale);
     }
     ctx.textBaseline = "alphabetic";
   }
