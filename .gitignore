@@ -8,3 +8,4 @@ __pycache__/
 .env.*
 wifi_password.local.h
 .idea
+/team-spec/
