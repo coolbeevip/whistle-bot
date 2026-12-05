@@ -42,7 +42,9 @@ def packets(buffer):
 class ScanDecoder:
     """Accumulate sector minima between successive revolution markers."""
 
-    def __init__(self):
+    def __init__(self, yaw_deg=0):
+        # Clockwise bearing of the sensor's zero ray relative to the vehicle nose.
+        self.yaw_deg = yaw_deg
         self.buffer = bytearray()
         self.sectors = None
         self.ranges = None
@@ -65,7 +67,7 @@ class ScanDecoder:
                 mm = raw / 4
                 if 100 <= mm <= 8000:
                     correction = math.degrees(math.atan(21.8 * (1 / mm - 1 / 155.3)))
-                    angle = first + index * step + correction
+                    angle = first + index * step + correction + self.yaw_deg
                     bin_index = int((angle + 1) % 360 // 2)
                     previous = self.ranges[bin_index]
                     if not previous or mm < previous:
@@ -85,6 +87,9 @@ class Lidar:
         path = os.environ.get("ROVER_LIDAR_SERIAL")
         if not path:
             return
+        yaw_deg = float(os.environ.get("ROVER_LIDAR_YAW_DEG", "0"))
+        if not math.isfinite(yaw_deg):
+            raise ValueError("ROVER_LIDAR_YAW_DEG must be finite")
         while True:
             try:
                 port = serial.Serial(None, 115200, timeout=0, exclusive=True)
@@ -92,7 +97,7 @@ class Lidar:
                 port.dtr = port.rts = False
                 port.open()
                 with port:
-                    decoder = ScanDecoder()
+                    decoder = ScanDecoder(yaw_deg)
                     while True:
                         for sectors, ranges in decoder.feed(port.read(4096)):
                             self.publish(**sectors, ranges_mm=ranges)
