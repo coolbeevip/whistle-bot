@@ -36,7 +36,7 @@ function fresh() {
   return state && performance.now() - lastStatus < 300;
 }
 
-let drawnRanges, preferRadar = false;
+let drawnRanges, drawnLabelScale, preferRadar = false;
 const livePage = $("livePage");
 const swapView = $("swapView");
 swapView.onclick = () => {
@@ -56,7 +56,11 @@ function renderScan(ranges) {
   if (swapView.textContent !== hint) swapView.textContent = hint;
 
   const size = radarMain ? Math.max(320, Math.round(Math.min(innerWidth, innerHeight) * devicePixelRatio)) : 320;
-  if (drawnRanges === ranges && canvas.width === size) return;
+  if (livePage.hidden) return;
+  // The camera thumbnail has the same content width as the small radar canvas.
+  const labelScale = radarMain ? $("driveCamera").clientWidth / Math.min(canvas.clientWidth, canvas.clientHeight) : 1;
+  if (drawnRanges === ranges && canvas.width === size && drawnLabelScale === labelScale) return;
+  drawnLabelScale = labelScale;
   if (canvas.width !== size) canvas.width = canvas.height = size;
   drawnRanges = ranges;
   const ctx = canvas.getContext("2d");
@@ -91,10 +95,10 @@ function renderScan(ranges) {
   ctx.lineTo(center - 3, center + 3);
   ctx.fill();
   ctx.fillStyle = "#d3e4ea";
-  ctx.font = "11px sans-serif";
+  ctx.font = `${11 * labelScale}px sans-serif`;
   ctx.textAlign = "right";
-  ctx.fillText("1m", center + radius / 2 - 5, center - 4);
-  ctx.fillText("8m", center + radius - 5, center - 4);
+  ctx.fillText("1m", center + radius / 2 - 5 * labelScale, center - 4 * labelScale);
+  ctx.fillText("8m", center + radius - 5 * labelScale, center - 4 * labelScale);
 }
 
 function render() {
