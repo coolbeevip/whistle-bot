@@ -196,7 +196,7 @@ function receiveMap(next) {
       if (!$("mappingPage").hidden) page("maps");
     }
   }
-  if (next.saved_map) {
+  if (next.saved_map && !$("mapsPage").hidden) {
     savedMap = next.saved_map;
     page("mapping");
   }

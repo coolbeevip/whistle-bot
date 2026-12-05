@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: esp32-android
+        working-directory: esp32-s3-android
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

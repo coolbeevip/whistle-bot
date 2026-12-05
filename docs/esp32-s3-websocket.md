@@ -179,4 +179,4 @@
 - [消息解析、应答与事件](../esp32-s3/src/protocol/session.cpp)
 - [租约窗口规则](../esp32-s3/src/control/lease_windows.h)及[控制状态机](../esp32-s3/src/runtime/controller.cpp)
 - [Wi-Fi 请求](../esp32-s3/src/transport/network.cpp)及[日志分页](../esp32-s3/src/storage/drive_log.cpp)
-- [Android 客户端消息分发](../esp32-android/www/src/connection.js)
+- [Android 客户端消息分发](../esp32-s3-android/www/src/connection.js)

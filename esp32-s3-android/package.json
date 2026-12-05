@@ -1,5 +1,5 @@
 {
-  "name": "whistle-bot-esp32-android",
+  "name": "whistle-bot-esp32-s3-android",
   "private": true,
   "scripts": {
     "test": "node --test test/console.test.cjs",

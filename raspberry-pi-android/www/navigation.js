@@ -44,16 +44,19 @@ function reportRow(run) {
 }
 const sensors = document.querySelector(".sensor-tools");
 const drivingHud = document.querySelector("#livePage .hud-top");
+let currentPage, deviceOrigin, discoveryAttempt = 0;
 
 function page(name) {
+  currentPage = name;
   if (!$("mappingPage").hidden && state?.mapping?.owner && name !== "mapping") {
     mapCommand("map_pause");
   }
   leaveDriving();
-  for (const key of ["live","maps","mapping","plans","reports"]) $(key+"Page").hidden = key !== name;
+  for (const key of ["live","maps","mapping","plans","reports","device"]) $(key+"Page").hidden = key !== name;
   const destination = $(name+"Page");
   $("radar").open = false;
-  (name === "live" ? drivingHud : destination.querySelector(".screen-head")).prepend(sensors);
+  if (name !== "device") (name === "live" ? drivingHud : destination.querySelector(".screen-head")).prepend(sensors);
+  $("exitDrive").hidden = name === "device";
   for (const button of $("menu").querySelectorAll("[data-target]")) {
     if (button.dataset.target === (name === "mapping" ? "maps" : name)) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
@@ -81,18 +84,44 @@ function connectHost(host) {
   $("host").value = host;
   $("setup").requestSubmit();
 }
-$("device").onclick = () => {
-  leaveDriving();
-  $("saved").replaceChildren(...hosts().map(host => {
+function updateDeviceConnection() {
+  discoveryAttempt++;
+  $("search").disabled = false;
+  $("results").replaceChildren();
+  $("setup").hidden = $("deviceDiscovery").hidden = !!socket;
+  $("disconnect").hidden = !socket;
+  $("connectionState").textContent = state ? "已连接" : socket ? "连接中…" : "未连接";
+  $("connectionState").dataset.connected = String(!!state);
+  const recent = hosts();
+  $("recentDevices").hidden = !recent.length;
+  $("saved").replaceChildren(...recent.map(host => {
     const b = element("button",host);
     b.onclick = () => connectHost(host);
     return b;
   }));
-  $("saved").hidden = $("search").hidden = !!state;
-  $("results").replaceChildren();
-  $("deviceSheet").showModal();
-};
+}
+function showDevice(origin) {
+  deviceOrigin = origin;
+  updateDeviceConnection();
+  page("device");
+  $("deviceBack").focus({preventScroll:true});
+}
+function openDevice() {
+  if (currentPage === "device") return;
+  history.pushState({deviceFrom:currentPage},"","#device");
+  showDevice(currentPage);
+}
+$("deviceBack").onclick = () => history.back();
+window.addEventListener("popstate", event => {
+  if (event.state?.deviceFrom) showDevice(event.state.deviceFrom);
+  else if (currentPage === "device") {
+    discoveryAttempt++;
+    if (!socket) $("connectStatus").textContent = "";
+    page(deviceOrigin);
+  }
+});
 $("search").onclick = async () => {
+  const attempt = ++discoveryAttempt;
   const plugin = window.Capacitor?.Plugins?.PilotDiscovery;
   if (!plugin) { $("connectStatus").textContent = "请在 Android 上搜索，或输入树莓派地址"; return; }
   $("search").disabled = true;
@@ -100,20 +129,30 @@ $("search").onclick = async () => {
   $("connectStatus").textContent = "正在搜索…";
   try {
     const {devices = []} = await plugin.find();
+    if (attempt !== discoveryAttempt) return;
     $("connectStatus").textContent = devices.length ? "请选择设备" : "未找到设备";
     for (const id of devices) {
       const b = element("button",id);
       b.onclick = async () => {
-        const device = await plugin.find({deviceId:id});
-        if (device.host) connectHost(device.host + ":" + device.port);
-        else $("connectStatus").textContent = "设备未响应，请重新搜索";
+        try {
+          const device = await plugin.find({deviceId:id});
+          if (attempt !== discoveryAttempt) return;
+          if (device.host) connectHost(device.host + ":" + device.port);
+          else $("connectStatus").textContent = "设备未响应，请重新搜索";
+        } catch {
+          if (attempt === discoveryAttempt) $("connectStatus").textContent = "设备未响应，请重新搜索";
+        }
       };
       $("results").append(b);
     }
-  } catch { $("connectStatus").textContent = "搜索失败，请重试"; }
-  finally { $("search").disabled = false; }
+  } catch { if (attempt === discoveryAttempt) $("connectStatus").textContent = "搜索失败，请重试"; }
+  finally { if (attempt === discoveryAttempt) $("search").disabled = false; }
 };
-$("connectCenter").onclick = () => $("device").click();
+$("device").onclick = $("connectCenter").onclick = $("driveDevice").onclick = openDevice;
+$("cameraState").onclick = () => {
+  openDevice();
+  $("resolutions").querySelector("[aria-pressed=true]").focus();
+};
 for (const handle of document.querySelectorAll(".panel-handle")) {
   handle.oncontextmenu = event => event.preventDefault();
 }
@@ -124,9 +163,7 @@ $("menu").onclick = event => {
 for (const item of $("menu").querySelectorAll("[data-target]")) {
   item.onclick = () => { $("menu").close(); page(item.dataset.target); };
 }
-$("settingsDevice").onclick = () => { $("menu").close(); $("device").click(); };
-$("settingsResolution").onclick = () => { $("menu").close(); $("cameraState").click(); };
-$("driveDevice").onclick = () => $("device").click();
+$("settingsDevice").onclick = () => { $("menu").close(); openDevice(); };
 (async () => {
   const database = await db;
   const records = await new Promise((resolve, reject) => {
@@ -137,4 +174,5 @@ $("driveDevice").onclick = () => $("device").click();
   const finished = records.filter(run => run.finished).sort((a,b) => b.finished-a.finished);
   $("reports").replaceChildren(...(finished.length ? finished.map(reportRow) : [element("p","暂无巡检记录","empty")]));
 })().catch(() => { $("reports").textContent = "无法打开本机巡检记录。"; });
-page("live");
+if (history.state?.deviceFrom) showDevice(history.state.deviceFrom);
+else page("live");

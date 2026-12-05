@@ -38,6 +38,8 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
     await tab.locator("#connectCenter").click();
     await tab.getByLabel("树莓派地址").fill(new URL(base).host);
     await tab.getByText("连接",{exact:true}).click();
+    await tab.getByText("已连接",{exact:true}).waitFor();
+    await tab.getByRole("button",{name:"返回"}).click();
     if (!withCamera) return;
     await tab.locator("#driveCamera #view img").waitFor();
     assert.equal(await tab.locator("#cameraState").innerText(),"640 × 360");
@@ -139,7 +141,27 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
     assert.ok(library.y + library.height <= viewport.height);
     assert.ok(await page.locator("#mapsPage #driveDevice").isVisible());
   }
-  for (const destination of ["计划", "记录", "地图", "驾驶"]) {
+  await menu("设备");
+  const devicePage = page.locator("#devicePage");
+  await devicePage.getByRole("heading", {name:"设备", exact:true}).waitFor();
+  for (const viewport of [{width:640,height:320}, {width:844,height:390}]) {
+    await page.setViewportSize(viewport);
+    assert.deepEqual(await devicePage.boundingBox(), {x:0,y:0,...viewport});
+    const connection = await page.locator(".device-connection").boundingBox();
+    const settings = await page.locator(".device-preview").boundingBox();
+    assert.ok(settings.x >= connection.x + connection.width);
+    const lastSize = await devicePage.getByRole("button", {name:"2592 × 1944"}).boundingBox();
+    assert.ok(lastSize.y + lastSize.height <= viewport.height);
+  }
+  await devicePage.getByRole("button", {name:"1280 × 720"}).click();
+  await page.goBack();
+  await page.getByRole("heading", {name:"地图",exact:true}).waitFor();
+  await menu("设备");
+  assert.equal(await devicePage.getByRole("button", {name:"1280 × 720"}).getAttribute("aria-pressed"),"true");
+  await devicePage.getByRole("button", {name:"640 × 360"}).click();
+  await devicePage.getByRole("button", {name:"返回"}).click();
+  await page.getByRole("heading", {name:"地图",exact:true}).waitFor();
+  for (const destination of ["巡检", "记录", "地图", "驾驶"]) {
     await page.getByRole("button", {name:"展开菜单"}).click();
     await page.getByRole("dialog", {name:"菜单"}).getByRole("button", {name:destination, exact:true}).click();
     if (destination === "驾驶") await pad.waitFor();
@@ -199,9 +221,10 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"继续建图"}).click();
   await page.getByRole("button", {name:"结束建图"}).waitFor();
   await page.reload();
-  await page.getByRole("button", {name:"连接设备",exact:true}).first().click();
+  await page.getByRole("button", {name:"设备",exact:true}).click();
   await page.locator("#saved button").first().click();
-  await page.locator("#deviceSheet").waitFor({state:"hidden"});
+  await page.getByText("已连接",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"返回"}).click();
   await menu("地图");
   await page.getByText("控制连接中断",{exact:true}).waitFor();
   await page.getByRole("button", {name:"继续建图"}).click();
@@ -219,9 +242,10 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"确认保存"}).click();
   await page.getByRole("button", {name:"二楼", exact:true}).waitFor();
   await page.reload();
-  await page.getByRole("button", {name:"连接设备",exact:true}).first().click();
+  await menu("设备");
   await page.locator("#saved button").first().click();
-  await page.locator("#deviceSheet").waitFor({state:"hidden"});
+  await page.getByText("已连接",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"返回"}).click();
   await menu("地图");
   for (const name of ["客厅","二楼"]) {
     await page.getByRole("button", {name, exact:true}).click();
