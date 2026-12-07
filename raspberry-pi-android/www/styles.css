@@ -286,6 +286,8 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
   padding-left:10px;border-radius:10px;background:var(--hud);
 }
 .map-legend {display:flex;gap:8px;font-size:12px;color:var(--ink)}
+#mapScale {display:grid;justify-items:center;gap:2px;white-space:nowrap;font-size:11px}
+#mapScale::after {content:"";box-sizing:border-box;width:var(--interval);height:4px;border:1px solid currentColor;border-top:0}
 #mapOverview {min-width:52px;background:transparent;border:0;border-left:1px solid var(--line);border-radius:0 10px 10px 0;padding:4px 10px}
 .map-legend span {display:flex;align-items:center;gap:5px;white-space:nowrap}
 .map-legend span::before {content:"";width:10px;height:10px;border:1px solid #8193a0;border-radius:2px;background:#a6a6a6}
@@ -295,12 +297,10 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
   bottom:var(--inset-y);right:var(--inset-x);display:grid;justify-items:end;gap:5px;
   max-width:60%;pointer-events:none;
 }
+#mapReason {position:absolute;bottom:calc(100% + 5px);right:0;width:max-content;max-width:min(72vw,42em);margin:0}
 #mapReason:empty {display:none}
 #mapReason:not(:empty) {padding:4px 9px;border-radius:7px;background:var(--hud);font-size:13px;overflow-wrap:anywhere}
 #mapActions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;pointer-events:auto}
-#mapSpeedControl {display:flex;align-items:center;gap:4px;padding:0 6px;border-radius:8px;background:var(--hud);font-size:14px}
-#mapSpeed {font:inherit;color:inherit;background:transparent;border:0;min-height:36px}
-#mapSpeed option {background:var(--panel)}
 #mapActions button:not(.primary),#mappingPage #pad button {background:var(--hud)}
 #mappingPage #pad button.is-held {background:#336e9d}
 body:has(#mappingPage:not([hidden])) #message {display:none}

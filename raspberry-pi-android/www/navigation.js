@@ -47,6 +47,7 @@ const drivingHud = document.querySelector("#livePage .hud-top");
 let currentPage, deviceOrigin, discoveryAttempt = 0;
 
 function page(name) {
+  if (currentPage === "mapping" && name !== currentPage) stopNavigation();
   if (name === "mapping" && currentPage !== name) mapKey = "";
   currentPage = name;
   if (!$("mappingPage").hidden && state?.mapping?.owner && name !== "mapping") {
@@ -157,7 +158,7 @@ $("cameraState").onclick = () => {
 for (const handle of document.querySelectorAll(".panel-handle")) {
   handle.oncontextmenu = event => event.preventDefault();
 }
-$("exitDrive").onclick = () => { leaveDriving(); $("menu").showModal(); };
+$("exitDrive").onclick = () => { stopNavigation(); leaveDriving(); $("menu").showModal(); };
 $("menu").onclick = event => {
   if (event.target === $("menu") && event.clientX < $("menu").getBoundingClientRect().left) $("menu").close();
 };

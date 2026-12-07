@@ -54,7 +54,7 @@ function leaveDriving() {
 }
 
 function inputReady() {
-  return fresh() && state.online && ((owned && !livePage.hidden && supportsCollisionGuard()) || manualMapDriving()) &&
+  return fresh() && state.online && ((owned && !livePage.hidden && supportsCollisionGuard()) || (manualMapDriving() && !state.mapping.reason)) &&
     landscape.matches && !document.hidden && !document.querySelector("dialog[open]");
 }
 
@@ -382,6 +382,15 @@ $("setup").onsubmit = event => {
     if (next.notice && !next.pilot_owner) requested = false;
     owned = requested && next.pilot_owner === true;
     state = next;
+    if (next.navigation?.owner && currentPage === "mapping" && savedMap?.id === next.navigation.id &&
+        focused && !document.hidden && !document.querySelector("dialog[open]") && !ws.bufferedAmount) {
+      mapCommand("map_nav_keep", {id:savedMap.id});
+    }
+    // Renew the held key first, before the map heartbeat queues data or a redraw delays timers.
+    if (next.mapping?.owner && mapViewStarted && !document.hidden && !ws.bufferedAmount) {
+      if (held && manualMapDriving() && !next.mapping.reason && !next.notice) send("hold", held);
+      mapCommand("map_keep");
+    }
     if (first) updateDeviceConnection();
     if (first && !livePage.hidden) startPreview();
     if (first && (!$("mapsPage").hidden || !$("mappingPage").hidden)) subscribeToMap(true);
@@ -426,16 +435,15 @@ setInterval(() => {
   if (!state) return;
   if (performance.now() - lastStatus > 3000) return disconnect("设备连接超时。");
   render();
-  if (state.mapping?.owner && fresh() && !socket.bufferedAmount && !document.hidden) {
-    mapCommand("map_keep");
-    if (held && manualMapDriving()) send("hold", held);
+  if (state.mapping?.owner && held && manualMapDriving() && fresh() && !socket.bufferedAmount && !document.hidden) {
+    send("hold", held);
   }
   if (owned && fresh() && !socket.bufferedAmount) {
     if (held) send("hold", held);
     send("pilot_keep");
   }
 }, 100);
-window.addEventListener("blur", () => { focused = false; leaveDriving(); });
+window.addEventListener("blur", () => { focused = false; stopNavigation(); leaveDriving(); });
 window.addEventListener("focus", () => { focused = true; });
 window.addEventListener("pagehide", () => disconnect());
 document.addEventListener("visibilitychange", () => { if (document.hidden) disconnect(); });

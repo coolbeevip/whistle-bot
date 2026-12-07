@@ -18,6 +18,7 @@ from recording import MIN_FREE, Recording, stamp
 from camera import Camera
 from lidar import Lidar
 from mapping import Mapping
+from map_navigation import Navigator, SavedMapPosition
 from resolutions import SIZES
 from chassis import Chassis, DIRECTIONS, TURN_MM_S
 from preferences import GEARS, load_settings, update_setting
@@ -46,6 +47,7 @@ def drive_result(target, result):
 
 drive = Chassis(drive_result)
 mapping = Mapping(drive, lidar, background_scans=True)
+navigator = Navigator(drive, lidar, mapping.store)
 auto = AutoDrive(drive, camera, record.add)
 
 
@@ -65,7 +67,7 @@ def guard_pilot_motion(now):
     if not drive.hold or not settings["collision_guard"]:
         return
     client, direction = drive.hold
-    if client != drive.operator or client == mapping.owner or direction not in DIRECTIONS:
+    if client != drive.operator or client in (mapping.owner, navigator.owner) or direction not in DIRECTIONS:
         return
     reason = lidar.drive_block_reason(direction, clients[client]["pilot_speed"], now)
     if reason:
@@ -80,7 +82,16 @@ async def message(client, data, when):
     fresh = 0 <= now - float(data.get("ticket", 0)) <= .35
     peer = clients[client]
     if op == "map_view":
+        if navigator.owner == client:
+            navigator.stop("已离开导航地图，小车已停车")
         peer["map_view"] = bool(data.get("active"))
+        position_key = data.get("position_id") if peer["map_view"] else None
+        tracker = peer.get("position")
+        if tracker and tracker.key != position_key:
+            tracker.close()
+            del peer["position"]
+        if position_key and position_key == peer.get("opened_map") and "position" not in peer:
+            peer["position"] = SavedMapPosition(mapping.store, position_key)
         if not peer["map_view"]:
             peer.pop("opened_map", None)
         if not peer["map_view"] and client == mapping.owner:
@@ -90,12 +101,37 @@ async def message(client, data, when):
         peer.pop("library_version", None)
         return
     if isinstance(op, str) and op.startswith("map_"):
+        if op == "map_nav_stop":
+            if navigator.owner == client:
+                navigator.stop("已取消导航")
+            return
+        if op == "map_nav_keep":
+            if fresh and peer.get("opened_map") == data.get("id") == navigator.map_id:
+                navigator.keep(client, now)
+            return
+        if op == "map_navigate":
+            key = data.get("id")
+            if not fresh or not key or not peer.get("map_view") or peer.get("opened_map") != key:
+                raise ValueError("请重新打开地图并选点")
+            if mapping.owner or auto.task:
+                raise ValueError("底盘正在执行其他任务")
+            tracker = peer.get("position")
+            hint = (tracker.pose if tracker and tracker.key == key and tracker.pose is not None
+                    and lidar.ranges and tracker.consistent(lidar.ranges, lidar.mast_bins) else None)
+            navigator.start(client,key,(data.get("x"),data.get("y")),now,hint)
+            peer["notice"] = ""
+            return
+        if navigator.owner and (op in ("map_manual","map_resume","map_extend") or
+                                op == "map_delete" and data.get("id") == navigator.map_id):
+            raise ValueError("请先停止到点导航")
+        if op == "map_open" and client == navigator.owner:
+            navigator.stop("已切换地图，小车已停车")
         if op == "map_keep":
             if fresh:
                 mapping.keep(client, now)
             return
-        starts_motion = op in ("map_manual", "map_auto", "map_resume", "map_extend")
-        if (starts_motion or op == "map_speed") and not 0 <= now - float(data.get("ticket", 0)) <= 1:
+        starts_motion = op in ("map_manual", "map_resume", "map_extend")
+        if starts_motion and not 0 <= now - float(data.get("ticket", 0)) <= 1:
             raise ValueError("操作已过期，请重试")
         if starts_motion:
             if not peer.get("map_view") or (op == "map_resume" and data.get("id") != mapping.key):
@@ -104,12 +140,8 @@ async def message(client, data, when):
                 raise ValueError("请重新打开要续建的地图")
             if auto.task:
                 raise ValueError("底盘被占用")
-            mapping.start(client, now, resume=op == "map_resume", mode="auto" if op == "map_auto" else "manual",
+            mapping.start(client, now, resume=op == "map_resume",
                           source=data.get("id") if op == "map_extend" else None, at_home=data.get("at_home") is True)
-        elif op == "map_speed":
-            if not peer.get("map_view"):
-                raise ValueError("请先打开建图界面")
-            mapping.set_speed_cap(client, data.get("id"), data.get("speed_mm_s"))
         elif op in ("map_pause", "map_finish"):
             if (client == mapping.owner and (op == "map_pause" or data.get("id") == mapping.key)) or (
                     op == "map_finish" and mapping.phase == "paused" and data.get("id") == mapping.key):
@@ -144,14 +176,18 @@ async def message(client, data, when):
                 if peer.get("opened_map") != key:
                     raise ValueError("请重新打开要标注的地图")
                 await asyncio.to_thread(mapping.store.mark, key, data)
-                saved = await asyncio.to_thread(mapping.store.read, key)
+                saved = await asyncio.to_thread(mapping.store.preview, key)
                 for viewer in clients.values():
                     if viewer.get("opened_map") == key:
                         viewer["saved_map"] = saved
         elif op == "map_open":
             peer["opened_map"] = data.get("id")
-            peer["saved_map"] = mapping.store.read(data.get("id"))
+            peer["saved_map"] = await asyncio.to_thread(mapping.store.preview, data.get("id"))
+        else:
+            raise ValueError("不支持此建图操作")
         peer["notice"] = ""
+        return
+    if navigator.owner and (op in ("down","hold","precision","auto_start","pilot_claim") or client == navigator.owner):
         return
     if mapping.owner == client:
         if op == "pilot_leave":
@@ -159,8 +195,11 @@ async def message(client, data, when):
         elif op not in ("down", "hold", "up"):
             return
     if op in ("down", "hold", "precision", "auto_start") and peer.get("map_view"):
-        if mapping.owner != client or mapping.phase != "running" or mapping.mode != "manual" or op not in ("down", "hold"):
+        if mapping.owner != client or mapping.phase != "running" or op not in ("down", "hold"):
             raise ValueError("建图已暂停")
+        if mapping.reason:
+            peer["notice"] = ""
+            return
     if op == "pilot_claim":
         clients[client]["notice"] = drive.reserve(client) if fresh and not auto.task else "无法取得驾驶权"
         return
@@ -269,11 +308,20 @@ async def socket(request):
             extra = {}
             peer = clients[client]
             if peer.get("map_view"):
-                extra["mapping"] = dict(phase=mapping.phase, mode=mapping.mode, id=mapping.key,
+                extra["navigation"] = navigator.snapshot(client)
+                tracker = peer.get("position")
+                if tracker and tracker.key == peer.get("opened_map"):
+                    extra["map_position"] = tracker.update(
+                        drive, lidar, now, bool(navigator.owner or mapping.owner or drive.operator
+                                                or drive.hold or drive.lease or auto.task))
+                extra["mapping"] = dict(phase=mapping.phase, mode="manual", id=mapping.key,
                                         owner=mapping.owner == client, reason=mapping.reason,
-                                        speed_cap_mm_s=mapping.speed_cap, supports_points=True, supports_home=True,
+                                        supports_points=True, supports_home=True,
                                         has_home=bool(mapping.grid and mapping.grid.home),
                                         can_extend=True, can_discard=mapping.phase == "preview")
+                if mapping.owner:
+                    extra["mapping"]["odom_age_ms"] = (max(0, round((now-drive.odom_at)*1000))
+                                                        if drive.odom is not None else None)
                 revision = (mapping.key, mapping.grid.revision) if mapping.grid else None
                 if revision and peer.get("map_revision") != revision:
                     extra["map_image"] = mapping.grid.snapshot()
@@ -316,12 +364,16 @@ async def socket(request):
             except Exception as exc:
                 clients[client]["notice"] = str(exc)[:120]
     finally:
+        if client == navigator.owner:
+            navigator.stop("控制连接中断，已停车")
         if client == mapping.owner:
             mapping.stop("paused", "控制连接中断")
         if client == auto.owner:
             auto.stop()
         lift(client, stamp(), "disconnect")
         drive.leave(client)
+        if clients[client].get("position"):
+            clients[client]["position"].close()
         clients.pop(client, None)
         sender.cancel()
         await asyncio.gather(sender, return_exceptions=True)
@@ -424,6 +476,13 @@ async def update_motion():
     while True:
         now = time.monotonic()
         guard_pilot_motion(now)
+        try:
+            navigator.tick(now)
+        except ValueError as exc:
+            navigator.stop(str(exc))
+        except Exception:
+            logging.exception("Map navigation failed")
+            navigator.stop("导航数据异常，已停车")
         owner = mapping.owner
         try:
             mapping.tick(now)
@@ -441,6 +500,8 @@ async def lifecycle(app):
     tasks = [asyncio.create_task(drive.run()), asyncio.create_task(lidar.run()),
              asyncio.create_task(maintenance()), asyncio.create_task(update_motion())]
     yield
+    if navigator.owner:
+        navigator.stop("服务已停止")
     if mapping.owner:
         mapping.stop("paused", "服务已停止，草稿已保留")
     auto.stop()

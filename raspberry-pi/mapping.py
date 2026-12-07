@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from copy import copy
@@ -9,18 +10,20 @@ import math
 import os
 import sqlite3
 import struct
+import time
 import uuid
 import zlib
 from pathlib import Path
 
 import numpy as np
 
-from exploration import DEFAULT_MAP_SPEED, MAP_SPEED_LIMITS, Explorer
-from lidar import DRIVE_SCAN_MAX_AGE_S
 from scan_matching import BEAMS, Keyframe, ScanMatcher, rotate
 
 CELL_MM = 50
 MAX_SPAN = 1024
+# The USB encoder stream is 4 Hz and may skip a report to deliver a drive reply.
+MANUAL_ODOM_MAX_AGE_S = .8
+SCAN_ODOM_MAX_SKEW_S = .15
 
 
 def ray_cells(x, y, end_x, end_y):
@@ -53,6 +56,8 @@ class Grid:
         self.matcher = ScanMatcher(pose)
         self.pose = (0, 0, pose[2])
         self.cells = {}
+        self.previous_hits = set()
+        self.confirmed_returns = True
         self.bounds = (0, 0, 0, 0)
         self.image = None
         self.revision = 0
@@ -82,6 +87,7 @@ class Grid:
         pose = self.matcher.update(pose, ranges, mast_bins)
         if not self.matcher.aligned:
             # Keep the last registered grid and pose together until reacquired.
+            self.previous_hits = set()
             return
         x = (pose[0] - self.origin[0]) / CELL_MM
         y = (pose[1] - self.origin[1]) / CELL_MM
@@ -95,10 +101,13 @@ class Grid:
                             round(y + math.sin(angle) * mm / CELL_MM))
             endpoints.append(endpoint)
         hits = {point for point in endpoints if point is not None}
+        supported = set()
         for index, point in enumerate(endpoints):
             previous = endpoints[index-1]
             if point and previous and abs(ranges[index] - ranges[index-1]) <= CELL_MM:
-                hits.update(ray_cells(*previous, *point))
+                supported.update(ray_cells(*previous, *point))
+                supported.add(point)
+        hits.update(supported)
         if not hits:
             raise ValueError("雷达缺少有效回波")
         left, bottom, right, top = self.bounds
@@ -134,8 +143,15 @@ class Grid:
             if previous > 0 and observed[cy-y0, cx-x0] < distance[cy-y0, cx-x0] + CELL_MM:
                 continue
             self.cells[cx, cy] = max(-4, previous - 3)
-        for cell in hits:
-            self.cells[cell] = min(8, max(0, self.cells.get(cell, 0)) + 3)
+        # A lone echo blocks clearing behind it immediately. Confirm it from
+        # another sweep before marking it occupied, allowing one cell of jitter.
+        for cx, cy in hits:
+            cell = cx, cy
+            if (cell in supported or self.cells.get(cell, 0) > 0 or
+                    any((cx+dx, cy+dy) in self.previous_hits
+                        for dx in (-1, 0, 1) for dy in (-1, 0, 1))):
+                self.cells[cell] = min(8, max(0, self.cells.get(cell, 0)) + 3)
+        self.previous_hits = hits
         self.bounds = left, bottom, right, top
         self.last_ranges = list(ranges)
         for index in mast_bins:
@@ -144,8 +160,8 @@ class Grid:
         self.image = None
         self.revision += 1
 
-    @classmethod
-    def from_image(cls, image):
+    @staticmethod
+    def image_pixels(image):
         # Maps in the library use our single-IDAT, unfiltered grayscale format.
         w, h = image["width"], image["height"]
         if not (0 < w <= MAX_SPAN and 0 < h <= MAX_SPAN and image["cell_mm"] == CELL_MM):
@@ -155,8 +171,14 @@ class Grid:
             raise ValueError("地图图像格式不受支持")
         size = int.from_bytes(png[33:37], "big")
         rows = zlib.decompressobj().decompress(png[41:41+size], (w+1)*h+1)
-        pixels = np.frombuffer(rows, np.uint8).reshape(h, w+1)[:, 1:]
+        return np.frombuffer(rows, np.uint8).reshape(h, w+1)[:, 1:]
+
+    @classmethod
+    def from_image(cls, image):
+        pixels = cls.image_pixels(image)
+        h, w = pixels.shape
         grid = cls((0, 0, 0))
+        grid.confirmed_returns = bool(image.get("confirmed_returns"))
         left, top = image["left"], image["top"]
         grid.bounds = left, top-h+1, left+w-1, top
         rr, cc = np.where(pixels != 166)
@@ -239,6 +261,8 @@ class Grid:
                               cell_mm=CELL_MM, pose=self.pose, points=list(self.points), png=base64.b64encode(png).decode())
             if self.home:
                 self.image["home"] = self.home
+            if self.confirmed_returns:
+                self.image["confirmed_returns"] = True
         return self.image
 
 
@@ -254,8 +278,10 @@ class MapStore:
         db.execute("CREATE TABLE IF NOT EXISTS draft (slot INTEGER PRIMARY KEY, id TEXT UNIQUE, data TEXT NOT NULL)")
         return db
 
-    def checkpoint(self, key, mode, phase, image, ranges, speed_cap=DEFAULT_MAP_SPEED):
-        payload = dict(mode=mode, phase=phase, image=image, ranges=ranges, speed_cap=speed_cap)
+    def checkpoint(self, key, mode, phase, image, ranges, reason=""):
+        payload = dict(mode=mode, phase=phase, image=image, ranges=ranges)
+        if phase == "paused" and reason:
+            payload["reason"] = reason
         with closing(self.connection()) as db, db:
             db.execute("INSERT OR REPLACE INTO draft VALUES (1,?,?)", (key, json.dumps(payload)))
 
@@ -290,6 +316,29 @@ class MapStore:
         if row is None:
             raise ValueError("地图不存在")
         return dict(id=key, name=row[0], image=json.loads(row[1]))
+
+    def preview(self, key):
+        saved = self.read(key)
+        image = saved["image"]
+        if image.get("confirmed_returns"):
+            return saved
+        # Older maps retain no hit history. Subdue one- and two-cell islands
+        # surrounded by measured floor, keeping raw obstacles for map operations.
+        pixels = Grid.image_pixels(image)
+        padded = np.pad(pixels, 1, constant_values=166)
+        windows = np.lib.stride_tricks.sliding_window_view(padded, (3, 3))
+        occupied = pixels == 45
+        count = np.sum(windows == 45, axis=(-2, -1))
+        interior = ~np.any(windows == 166, axis=(-2, -1))
+        ends = occupied & (count == 2) & interior
+        pairs = np.lib.stride_tricks.sliding_window_view(np.pad(ends, 1), (3, 3))
+        faint = (occupied & (count == 1) & interior) | (ends & (pairs.sum(axis=(-2, -1)) == 2))
+        if faint.any():
+            display = pixels.copy()
+            display[faint] = 192
+            h, w = display.shape
+            image["png"] = base64.b64encode(grayscale_png(w, h, display.tobytes())).decode()
+        return saved
 
     @staticmethod
     def name(value):
@@ -336,17 +385,14 @@ class Mapping:
         self.store = MapStore()
         self.owner = None
         self.phase = "idle"
-        self.mode = "manual"
-        self.explorer = None
+        self.wait_scan_after = None
         self.reason = ""
         self.grid = None
         self.key = None
         self.frame = None
         self.last_scan = None
-        self.braking_since = None
         self.deadline = 0
         self.library_version = 0
-        self.speed_cap = DEFAULT_MAP_SPEED
 
     def restore(self):
         record = self.store.load_draft()
@@ -354,36 +400,29 @@ class Mapping:
             key, data = record
             grid = Grid.from_image(data["image"])
             grid.last_ranges = data.get("ranges")
-            self.key, self.mode, self.grid = key, data["mode"], grid
-            cap = data.get("speed_cap")
-            self.speed_cap = cap if type(cap) is int and cap in MAP_SPEED_LIMITS else DEFAULT_MAP_SPEED
+            self.key, self.grid = key, grid
             self.phase = "preview" if data["phase"] == "preview" else "paused"
-            self.reason = "草稿已恢复，点继续建图可重新定位"
+            self.reason = data.get("reason") or "草稿已恢复，点继续建图可重新定位"
 
-    def inputs(self, now):
-        if not self.drive.online:
-            raise ValueError("底盘离线")
+    def sensor_issue(self, now, max_odom_age=MANUAL_ODOM_MAX_AGE_S):
+        if self.drive.odom is None or now - self.drive.odom_at > max_odom_age:
+            return "等待车轮里程计更新"
         if now - self.lidar.sample_at > 1 or not self.lidar.ranges or not any(self.lidar.ranges):
-            raise ValueError("雷达数据中断")
-        if self.drive.odom is None or now - self.drive.odom_at > .45:
-            raise ValueError("定位丢失")
+            return "等待雷达扫描更新"
+        return ""
 
-
-    def start(self, client, now, resume=False, mode="manual", source=None, at_home=False):
+    def start(self, client, now, resume=False, source=None, at_home=False):
         if self.owner or self.phase == "running":
             raise ValueError("小车正在建图")
         if resume and (not self.grid or self.phase not in ("paused", "preview")):
             raise ValueError("没有可继续的草稿")
         if not resume and self.phase in ("paused", "preview"):
             raise ValueError("请先处理当前建图草稿")
-        self.inputs(now)
-        mode = self.mode if resume else mode
-        explorer = None
-        if mode == "auto":
-            clearance = int(os.environ.get("ROVER_MAP_CLEARANCE_MM", "200"))
-            if not 100 <= clearance <= 1000:
-                raise ValueError("车身净空配置超出范围")
-            explorer = Explorer(clearance, CELL_MM)
+        if not self.drive.online:
+            raise ValueError("底盘离线")
+        issue = self.sensor_issue(now, max_odom_age=.45)
+        if issue:
+            raise ValueError(issue)
         grid = self.grid if resume else Grid(self.drive.odom)
         if source is not None:
             image = self.store.read(source)["image"]
@@ -409,29 +448,22 @@ class Mapping:
         if error:
             raise ValueError(error)
         if not resume:
-            self.speed_cap = DEFAULT_MAP_SPEED
             self.key = uuid.uuid4().hex
         self.grid = grid
         self.frame = self.drive.odom_frame
         self.next_checkpoint = now
-        self.mode, self.explorer = mode, explorer
         self.owner = client
         self.phase = "running"
         self.reason = ""
-        self.braking_since = None
         self.last_scan = None
         self.unaligned_since = None
-        self.waiting_for_pose = None
-        self.awaiting_scan = False
+        self.scan_started = None
+        self.scan_history = deque(maxlen=8)
+        self.used_odom_at = None
+        self.wait_scan_after = None
+        now = max(now, time.monotonic())
         self.deadline = now + .65
         self.tick(now)
-
-    def set_speed_cap(self, client, key, speed):
-        if self.phase != "running" or self.mode != "auto" or client != self.owner or key != self.key:
-            raise ValueError("请在当前自动建图界面调整限速")
-        if type(speed) is not int or speed not in MAP_SPEED_LIMITS:
-            raise ValueError("建图限速无效")
-        self.speed_cap = speed
 
     def keep(self, client, now):
         if self.owner == client and now < self.deadline:
@@ -454,7 +486,7 @@ class Mapping:
                 self.reason = (reason + " " if reason else "") + "草稿暂存在内存，车端存储写入失败"
 
     def checkpoint(self):
-        args = (self.key, self.mode, self.phase, self.grid.snapshot(), self.grid.last_ranges, self.speed_cap)
+        args = (self.key, "manual", self.phase, self.grid.snapshot(), self.grid.last_ranges, self.reason)
         if self.writer is None:
             self.store.checkpoint(*args)
             return
@@ -481,30 +513,50 @@ class Mapping:
         if self.last_write:
             wait([self.last_write])
 
-    def update_scan(self, now):
-        if not self.background_scans:
-            if self.last_scan == self.lidar.sample_at:
-                return
-            self.grid.scan(self.drive.odom, self.lidar.ranges, self.lidar.mast_bins)
-            self.last_scan = self.lidar.sample_at
+    def matched_scan(self):
+        if not self.scan_history or self.scan_history[-1][0] != self.lidar.sample_at:
+            midpoint = (self.lidar.scan_started_at + self.lidar.sample_at) / 2
+            self.scan_history.append((self.lidar.sample_at, midpoint, tuple(self.lidar.ranges)))
+        moving = self.drive.hold is not None or not self.drive.settled
+        if moving:
+            # During a dropped encoder report, keep only recent sweeps. Writing
+            # each one at the previous wheel position smears walls across the floor.
+            if self.drive.odom_at == self.used_odom_at:
+                return None
+            sample = min(self.scan_history, key=lambda s: abs(s[1] - self.drive.odom_at))
         else:
-            if self.pending_scan:
-                if now - self.scan_started > .5:
-                    raise ValueError("地图更新延迟，停车后可继续建图")
-                if not self.pending_scan.done():
-                    return
-                grid = self.pending_scan.result()
-                self.pending_scan = None
+            sample = self.scan_history[-1]
+        stamp, midpoint, ranges = sample
+        if (abs(midpoint - self.drive.odom_at) > SCAN_ODOM_MAX_SKEW_S or
+                self.scan_started is not None and stamp <= self.scan_started or
+                self.wait_scan_after is not None and stamp <= self.wait_scan_after):
+            return None
+        self.used_odom_at = self.drive.odom_at
+        return stamp, ranges
+
+    def update_scan(self, now):
+        if self.pending_scan:
+            if not self.pending_scan.done():
+                return
+            grid = self.pending_scan.result()
+            self.pending_scan = None
+            if now - self.scan_started <= .5 and (
+                    self.wait_scan_after is None or self.scan_started > self.wait_scan_after):
                 # A point may have been added while this scan was being processed.
                 if self.grid.points != (grid.image or {}).get("points", []):
                     grid.image = None
                 grid.revision = max(grid.revision, self.grid.revision + int(grid.matcher.aligned))
                 self.grid = grid
                 self.last_scan = self.scan_started
-            if self.last_scan != self.lidar.sample_at:
-                self.scan_started = self.lidar.sample_at
+        sample = self.matched_scan()
+        if sample:
+            self.scan_started, ranges = sample
+            if self.background_scans:
                 self.pending_scan = asyncio.get_running_loop().run_in_executor(
-                    None, self.grid.next_scan, self.drive.odom, tuple(self.lidar.ranges), self.lidar.mast_bins)
+                    None, self.grid.next_scan, self.drive.odom, ranges, self.lidar.mast_bins)
+            else:
+                self.grid.scan(self.drive.odom, ranges, self.lidar.mast_bins)
+                self.last_scan = self.scan_started
         if (self.last_scan is not None and now >= self.next_checkpoint
                 and (self.last_write is None or self.last_write.done())):
             self.checkpoint()
@@ -514,82 +566,45 @@ class Mapping:
         if self.phase != "running":
             return
         try:
-            if self.deadline <= now or self.drive.operator != self.owner:
-                raise ValueError("控制连接中断")
-            # A dropped encoder report at 4 Hz can leave a half-second gap.
-            # Neutralize immediately, and require a new aligned scan after the gap.
-            if (self.explorer and self.drive.online and self.drive.odom is not None
-                    and now - self.drive.odom_at > .45):
-                if self.waiting_for_pose is None:
-                    self.waiting_for_pose = now
-                    self.drive.release(self.owner)
-                    self.braking_since = now
-                    self.explorer.last_pose = None
-                    self.awaiting_scan = True
-                    if self.pending_scan:
-                        self.pending_scan.cancel()
-                        self.pending_scan = None
-                if now - self.waiting_for_pose < 1.5:
-                    self.reason = "等待底盘更新位置，已停车"
-                    return
-            self.inputs(now)
-            if self.waiting_for_pose is not None:
-                self.waiting_for_pose = None
-                self.recovered_at = now
+            if self.drive.operator_fault:
+                raise ValueError(self.drive.operator_fault)
+            if self.deadline <= now:
+                raise ValueError("手机建图心跳中断")
+            if not self.drive.online:
+                raise ValueError("底盘离线")
+            if self.drive.operator != self.owner:
+                raise ValueError("底盘驾驶权已释放")
+            issue = self.sensor_issue(now)
+            if issue:
+                self.drive.release(self.owner)
+                self.wait_scan_after = now
+                self.reason = "已停车，" + issue
+                return
             if self.frame != self.drive.odom_frame:
                 raise ValueError("底盘定位已重置，停稳后点继续建图以重新定位")
             if self.background_scans and not self.drive.operator_ready:
                 return
+            if self.pending_scan and now - self.scan_started > .5 and self.wait_scan_after is None:
+                self.wait_scan_after = now
+                self.drive.release(self.owner)
+                self.reason = "已停车，等待新的地图扫描"
             self.update_scan(now)
             if self.last_scan is None:
                 return
-            if self.awaiting_scan:
-                if self.last_scan < self.recovered_at or not self.drive.settled:
-                    return
-                self.awaiting_scan = False
             if not self.grid.matcher.aligned:
+                self.drive.release(self.owner)
                 self.reason = "正在重新对齐雷达与地图，本帧暂未写入"
-                if self.explorer:
-                    if self.drive.hold:
-                        self.drive.release(self.owner)
-                        self.braking_since = now
-                    self.explorer.last_pose = None
                 if self.unaligned_since is None:
                     self.unaligned_since = now
                 elif now - self.unaligned_since > 2:
                     raise ValueError("雷达与地图持续无法对齐，请回到地图箭头处继续建图")
                 return
             self.unaligned_since = None
-            self.reason = ""
-            if self.explorer and self.drive.operator_ready:
-                track = self.drive.track_mm if self.drive.calibrated else 0
-                cap = min(self.speed_cap, self.drive.speed_limit)
-                if not track:
-                    cap = min(cap, DEFAULT_MAP_SPEED)
-                direction = "wait"
-                if now - self.lidar.scan_started_at <= DRIVE_SCAN_MAX_AGE_S:
-                    direction = self.explorer.direction(self.grid, self.lidar.ranges, now, self.last_scan, track, cap)
-                settings = dict(speed_mm_s=self.explorer.forward_mm_s, turn_mm_s=60, turn="slow", acceleration="smooth",
-                                wheel_bias=self.explorer.wheel_bias)
-                if direction == "done":
-                    self.stop("paused", "已探索当前可达区域。打开房门后可继续探索，也可以结束建图")
-                elif self.drive.hold and self.drive.hold != (self.owner, direction):
-                    self.drive.release(self.owner)
-                    self.braking_since = now
-                elif direction == "wait":
+            if self.wait_scan_after is not None:
+                if self.last_scan <= self.wait_scan_after or not self.drive.settled:
                     return
-                elif self.drive.hold == (self.owner, direction):
-                    self.drive.keep(self.owner, direction, settings)
-                else:
-                    if self.braking_since is not None:
-                        # A settled report must postdate the neutral command and its
-                        # transmission window before switching between turn and travel.
-                        if not self.drive.settled or self.drive.odom_at < self.braking_since + .12:
-                            return
-                        self.braking_since = None
-                    result = self.drive.press(self.owner, direction, settings)
-                    if result != "requested":
-                        raise ValueError("底盘无法执行探索动作")
+                self.wait_scan_after = None
+            self.reason = ""
         except (OSError, sqlite3.Error):
             self.stop("paused", "车端存储写入失败")
         except ValueError as exc:
@@ -615,4 +630,4 @@ class Mapping:
     def clear_draft(self):
         self.phase = "idle"
         self.reason = ""
-        self.grid = self.key = self.frame = self.explorer = None
+        self.grid = self.key = self.frame = None

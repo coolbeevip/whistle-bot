@@ -8,178 +8,23 @@ import time
 import unittest
 from threading import Event
 from unittest.mock import patch
-from collections import deque
 
 from chassis import Chassis, DEFAULTS
-from exploration import Explorer
 from lidar import CAMERA_MAST_BINS, Lidar
 from mapping import Grid, Mapping, MapStore
-from room_course import CORRIDOR, HOUSE, HOUSE_ROOMS, ROOM, room_scan
+from room_course import room_scan
 
 
 class MappingTests(unittest.TestCase):
-    def test_lookahead_stops_for_a_new_obstacle_and_waits_for_a_missing_ray(self):
-        grid = Grid((0, 0, 0))
-        grid.cells = {(x, y): -4 for x in range(-10, 15) for y in range(-10, 11)}
-        ranges = [1000] * 180
-        explorer = Explorer(100, 50)
-        explorer.path = deque([(1, 0), (2, 0), (3, 0), (4, 0), (5, 0)])
-        ranges[0] = 0
-        self.assertEqual(explorer.direction(grid, ranges, 0), "wait")
-        ranges[0] = 1000
-        self.assertEqual(explorer.direction(grid, ranges, .15), "forward")
-        self.assertEqual(explorer.path[0], (5, 0))
-        grid.cells[2, 2] = 3
-        self.assertEqual(explorer.direction(grid, ranges, .3), "wait")
-        self.assertFalse(explorer.path)
-
-    def test_persistent_missing_beam_selects_an_observed_detour(self):
-        grid = Grid((0, 0, 0))
-        grid.cells = {(x, y): -4 for x in range(-12, 13) for y in range(-12, 13)}
-        ranges = [1500] * 180
-        ranges[1] = 0
-        explorer = Explorer(200, 50)
-        explorer.path = deque([(8, 0)])
-        self.assertEqual(explorer.direction(grid, ranges, 0), "wait")
-        self.assertEqual(explorer.direction(grid, ranges, .65), "wait")
-        tx, ty = explorer.path[0]
-        self.assertGreater(tx, 0)
-        self.assertNotEqual(ty, 0)
-        self.assertIn(explorer.direction(grid, ranges, .7), ("right", "left"))
-        yaw = math.atan2(ty, tx)
-        grid.pose = (0, 0, yaw)
-        grid.revision += 1
-        rotated = [1500] * 180
-        rotated[(1 + round(math.degrees(yaw)/2)) % 180] = 0
-        self.assertEqual(explorer.direction(grid, rotated, .9), "forward")
-        rotated[0] = 230
-        with self.assertRaisesRegex(ValueError, "前方障碍物过近"):
-            explorer.direction(grid, rotated, .95)
-
-    def test_detours_use_distinct_observed_bearings_at_the_same_location(self):
-        grid = Grid((0, 0, 0))
-        grid.cells = {(x, y): -4 for x in range(-12, 13) for y in range(-12, 13)}
-        explorer = Explorer(200, 50)
-        ranges = [1800]*180
-        ranges[0] = 0
-        first = explorer.alternate_waypoint(grid, ranges, (8, 0))
-        heading = math.atan2(first[1], first[0])
-        explorer.detour_headings.append(heading)
-        second = explorer.alternate_waypoint(grid, ranges, (8, 0))
-        self.assertGreater(abs(math.remainder(math.atan2(second[1], second[0])-heading, math.tau)), .32)
-        self.assertIsNone(explorer.alternate_waypoint(grid, [0]*180, (8, 0)))
-
-    def test_curved_forward_uses_both_wheels_and_keeps_the_active_hold(self):
-        grid = Grid((0, 0, 0))
-        grid.cells = {(x, y): -4 for x in range(-15, 16) for y in range(-15, 16)}
-        explorer = Explorer(100, 50)
-        explorer.path = deque([(8, 3)])
-        self.drive.calibrated = True
-        self.drive.manual_max = 100
-        for yaw in (0, .5):
-            grid.pose = (0, 0, yaw)
-            direction = explorer.direction(grid, [1500]*180, self.now, self.now, track_mm=200)
-            self.assertEqual(direction, "forward")
-            settings = dict(DEFAULTS, speed_mm_s=100, wheel_bias=explorer.wheel_bias)
-            if not self.drive.hold:
-                self.assertEqual(self.drive.press("phone", direction, settings), "requested")
-                hold = self.drive.hold
-                self.assertLess(self.drive.command["left_mm_s"], self.drive.command["right_mm_s"])
-            else:
-                self.drive.keep("phone", direction, settings)
-                self.assertIs(self.drive.hold, hold)
-                self.assertGreater(self.drive.command["left_mm_s"], self.drive.command["right_mm_s"])
-            speeds = [self.drive.command[k] for k in ("left_mm_s", "right_mm_s")]
-            self.assertGreater(min(speeds), 0)
-            self.assertLessEqual(max(speeds), 100)
-
-    def test_arc_requires_side_visibility_and_clearance_outside_the_straight_line(self):
-        grid = Grid((0, 0, .5))
-        grid.cells = {(x, y): -4 for x in range(-15, 16) for y in range(-15, 16)}
-        explorer = Explorer(100, 50)
-        target = (8, 0)
-        ranges = [1500]*180
-        self.assertEqual(explorer.steering(grid, ranges, target, -.5, 200, 0), "forward")
-        ranges[12] = 0
-        self.assertEqual(explorer.steering(grid, ranges, target, -.5, 200, 0), "right")
-        ranges[12] = 1500
-        explorer.aligning = False
-        grid.cells[4, 3] = 3
-        self.assertTrue(explorer.clear_leg(grid.cells, (0, 0), target, 0))
-        self.assertEqual(explorer.steering(grid, ranges, target, -.5, 200, 0), "right")
-
-    def test_adaptive_speed_obeys_cap_visibility_turn_and_stopping_distance(self):
-        e = Explorer(200, 50)
-        grid = Grid((0, 0, 0))
-        grid.cells = {(x, y): -4 for x in range(-10, 15) for y in range(-10, 11)}
-        ranges = [1800]*180
-        e.path = deque([(9, 0)])
-        for step in range(30):
-            now = step*.05
-            self.assertEqual(e.direction(grid, ranges, now, now, 200, 150), "forward")
-        self.assertEqual(e.forward_mm_s, 150)
-        self.assertEqual(e.direction(grid, ranges, 1.50, 1.50, 200, 100), "forward")
-        self.assertEqual(e.forward_mm_s, 100)
-        ranges[0] = 325  # Too close for the previous 150 mm/s, despite the lowered cap.
-        with self.assertRaisesRegex(ValueError, "前方障碍物过近"):
-            e.direction(grid, ranges, 1.55, 1.55, 200, 100)
-        ranges[0] = 400
-        self.assertLess(e.travel_speed(ranges, 450, 0, 150), 100)
-        ranges[0] = 1800
-        self.assertLessEqual(e.travel_speed(ranges, 450, .25, 150), 100)
-        ranges[45] = 320
-        self.assertLess(e.travel_speed(ranges, 450, 0, 150), 100)
-        ranges[7:53] = [0]*46
-        self.assertLess(e.travel_speed(ranges, 450, 0, 150), 100)
-
-    def test_speed_cap_belongs_to_current_auto_draft(self):
-        m = self.mapping
-        with self.assertRaises(ValueError):
-            m.set_speed_cap("phone", m.key, 150)
-        m.stop("preview", "")
-        m.discard(m.key)
-        m.start("phone", self.now, mode="auto")
-        for client, key, speed in (("other", m.key, 150), ("phone", "obsolete", 120), ("phone", m.key, 999)):
-            with self.assertRaises(ValueError):
-                m.set_speed_cap(client, key, speed)
-        m.set_speed_cap("phone", m.key, 120)
-        m.stop("paused", "user")
-        restored = Mapping(self.drive, self.lidar)
-        restored.store = m.store
-        restored.restore()
-        self.assertEqual(restored.speed_cap, 120)
-        m.start("phone", self.now, resume=True)
-        self.assertEqual(m.speed_cap, 120)
-        m.stop("preview", "")
-        m.discard(m.key)
-        m.start("phone", self.now, mode="auto")
-        self.assertEqual(m.speed_cap, 100)
-
-    def test_recent_front_ray_can_fill_only_a_short_stationary_dropout(self):
-        grid = Grid((0, 0, 0))
-        explorer = Explorer(200, 50)
-        ranges = [900] * 180
-        self.assertTrue(explorer.front_clear(grid, ranges, 1, 1))
-        grid.revision += 1
-        ranges[0] = 0
-        self.assertTrue(explorer.front_clear(grid, ranges, 1.1, 1.1))
-        grid.pose = (.3, 0, 0)
-        self.assertFalse(explorer.front_clear(grid, ranges, 1.2, 1.1))
-        grid.pose = (0, 0, 0)
-        self.assertFalse(explorer.front_clear(grid, ranges, 1.4, 1.4))
-        ranges[0] = 210
-        with self.assertRaises(ValueError):
-            explorer.front_clear(grid, ranges, 1.45, 1.45)
-
-    def test_route_leaves_braking_room_near_a_wall(self):
-        explorer = Explorer(200, 50)
-        grid = Grid((0, 0, 0))
-        grid.cells = {(x, y): -4 for x in range(-12, 13) for y in range(-12, 13)}
-        for y in range(-12, 13):
-            grid.cells[7, y] = 3
-        explorer.path = deque([(1, 0), (2, 0)])
-        self.assertEqual(explorer.direction(grid, [1000]*180, 0), "wait")
-        self.assertFalse(explorer.path)
+    def test_wheel_stall_preserves_draft_and_explains_motor_stop_after_lease_loss(self):
+        self.drive.operator_ready = True
+        self.drive.lease = 123
+        self.drive.dispatch({"reason": "wheel_stalled"})
+        self.drive.clear_session()
+        self.mapping.tick(self.now)
+        self.assertEqual(self.mapping.phase, "paused")
+        self.assertIn("车轮堵转", self.mapping.reason)
+        self.assertIsNotNone(self.mapping.grid)
 
     def setUp(self):
         self.drive = Chassis(lambda target, result: None)
@@ -196,7 +41,7 @@ class MappingTests(unittest.TestCase):
 
     def observe(self, pose):
         self.lidar.publish(front=1000, right=500, rear=None, left=None,
-                           ranges_mm=[1000] + [0]*44 + [500] + [0]*134)
+                           ranges_mm=[1000, 1000] + [0]*42 + [500, 500] + [0]*134)
         self.now = time.monotonic()
         self.drive.odom = pose
         self.drive.odom_at = self.now
@@ -221,13 +66,12 @@ class MappingTests(unittest.TestCase):
         self.drive.odom = None
         self.mapping.tick(self.now)
         self.assertIsNone(self.drive.hold)
-        self.assertEqual(self.mapping.reason, "定位丢失")
+        self.assertIn("等待车轮里程计", self.mapping.reason)
+        self.assertEqual(self.mapping.phase, "running")
+        self.assertEqual(self.mapping.grid.snapshot(), before)
         self.observe((0, 0, 0))
         self.mapping.tick(self.now)
-        self.assertEqual(self.mapping.phase, "paused")
-        self.assertEqual(self.mapping.grid.snapshot(), before)
-        self.mapping.start("phone", self.now, resume=True)
-        self.assertEqual(self.mapping.phase, "running")
+        self.assertEqual(self.mapping.reason, "")
         self.assertIsNone(self.drive.hold)
 
     def test_mast_shadow_stays_unknown_until_seen_from_another_angle(self):
@@ -245,35 +89,102 @@ class MappingTests(unittest.TestCase):
         grid.scan((0, 0, 0), ranges, CAMERA_MAST_BINS)
         self.assertEqual(grid.cells[shadow], 3)
 
-    def test_auto_neutralizes_during_an_encoder_gap_and_keeps_the_draft(self):
+    def test_late_wheel_feedback_requires_a_new_scan_and_fresh_press(self):
         m = self.mapping
-        m.stop("preview", "")
-        m.discard(m.key)
-        ranges = room_scan(0, 0, 0)
-        self.lidar.publish(front=ranges[0], right=ranges[45], rear=ranges[90],
-                           left=ranges[135], ranges_mm=ranges)
-        m.start("phone", self.now, mode="auto")
-        self.drive.operator_ready = True
+        key = m.key
+        before = m.grid.snapshot()
         self.drive.press("phone", "forward", DEFAULTS)
-        key, revision = m.key, m.grid.revision
-        self.drive.odom_at = self.now - .5
+        self.drive.odom_at = self.now - .85
         m.tick(self.now)
         self.assertIsNone(self.drive.hold)
-        self.assertEqual((m.phase, m.grid.revision), ("running", revision))
-        self.drive.odom_at = self.lidar.scan_started_at = self.lidar.sample_at = self.now + .25
+        self.drive.odom_at = self.now + .1
+        m.tick(self.now + .1)
+        self.assertTrue(m.reason)
+        self.assertEqual(m.grid.snapshot(), before)
+        self.lidar.sample_at = self.now + .2
+        self.drive.settled = False
+        m.tick(self.now + .2)
+        self.assertTrue(m.reason)
+        self.drive.settled = True
         m.tick(self.now + .25)
-        self.assertEqual((m.key, m.phase, m.awaiting_scan), (key, "running", False))
-        self.assertGreater(m.grid.revision, revision)
+        self.assertEqual((m.reason, m.key, m.phase), ("", key, "running"))
+        self.assertIsNone(self.drive.hold)
 
-    def test_scan_expiry_and_phone_timeout_each_pause_the_current_draft(self):
+    def test_missing_one_encoder_report_keeps_manual_drive_without_smearing_the_map(self):
+        m = self.mapping
+        self.drive.press("phone", "forward", DEFAULTS)
+        before = m.grid.revision
+        self.drive.odom_at = self.now
+        for step in (.2, .35, .52):
+            self.lidar.scan_started_at = self.lidar.sample_at = self.now + step
+            m.keep("phone", self.now + step)
+            m.tick(self.now + step)
+        self.assertEqual(m.grid.revision, before)
+        self.assertEqual((m.reason, self.drive.hold), ("", ("phone", "forward")))
+        self.drive.odom_at = self.now + .53
+        self.drive.odom = (95, 0, 0)
+        m.tick(self.now + .54)
+        self.assertEqual(m.grid.revision, before + 1)
+        self.assertAlmostEqual(m.grid.pose[0], 1.9)
+        self.lidar.scan_started_at = self.lidar.sample_at = self.now + .6
+        m.tick(self.now + .6)
+        self.assertEqual(m.grid.revision, before + 1)
+
+    def test_single_ray_needs_another_sweep_to_establish_a_thin_obstacle(self):
+        g = Grid((0, 0, 0))
+        ranges = [0]*180
+        ranges[0] = 1000
+        g.scan((0, 0, 0), ranges)
+        self.assertNotIn((20, 0), g.cells)
+        self.assertLess(g.cells[19, 0], 0)
+        g.scan((0, 0, 0), ranges)
+        self.assertGreater(g.cells[20, 0], 0)
+
+    def test_legacy_preview_only_softens_tiny_islands_in_observed_free_space(self):
+        g = Grid((0, 0, 0))
+        g.bounds = (0, 0, 12, 8)
+        g.cells = {(x, y): -4 for y in range(9) for x in range(13)}
+        for point in [(2, 2), (5, 2), (6, 2), (2, 6), (3, 6), (4, 6), (12, 6)]:
+            g.cells[point] = 6
+        g.confirmed_returns = False
+        store = self.mapping.store
+        store.save("legacy", "房间", g)
+        raw = store.read("legacy")
+        preview = store.preview("legacy")
+        pixels = Grid.image_pixels(preview["image"])
+        self.assertEqual([pixels[6, x] for x in (2, 5, 6)], [192]*3)
+        self.assertEqual([pixels[2, x] for x in (2, 3, 4, 12)], [45]*4)
+        self.assertEqual(store.read("legacy"), raw)
+        g.confirmed_returns = True
+        g.image = None
+        store.save("confirmed", "确认", g)
+        self.assertEqual(store.preview("confirmed"), store.read("confirmed"))
+
+    def test_old_automatic_draft_restores_as_manual_without_motion(self):
+        m = self.mapping
+        m.stop("paused", "")
+        image = m.grid.snapshot()
+        m.store.checkpoint(m.key, "auto", "paused", image, m.grid.last_ranges)
+        recovered = Mapping(self.drive, self.lidar)
+        recovered.store = m.store
+        recovered.restore()
+        self.assertEqual(recovered.grid.snapshot()["png"], image["png"])
+        self.assertEqual(recovered.key, m.key)
+        recovered.checkpoint()
+        self.assertEqual(m.store.load_draft()[1]["mode"], "manual")
+        self.assertIsNone(self.drive.hold)
+
+    def test_scan_expiry_holds_the_draft_and_phone_timeout_pauses_it(self):
         key = self.mapping.key
         self.lidar.sample_at -= 2
         self.mapping.tick(self.now)
-        self.assertEqual(self.mapping.reason, "雷达数据中断")
+        self.assertIn("等待雷达扫描", self.mapping.reason)
+        self.assertEqual(self.mapping.phase, "running")
         self.observe((0, 0, 0))
-        self.mapping.start("phone", self.now, resume=True)
+        self.mapping.tick(self.now)
+        self.assertFalse(self.mapping.reason)
         self.mapping.tick(self.now + 1)
-        self.assertEqual(self.mapping.reason, "控制连接中断")
+        self.assertEqual(self.mapping.reason, "手机建图心跳中断")
         self.assertEqual(self.mapping.key, key)
         self.assertIsNone(self.drive.operator)
 
@@ -284,7 +195,7 @@ class MappingTests(unittest.TestCase):
         self.mapping.save(self.mapping.key, "初始")
         self.drive.session = 7
         self.drive.dispatch(status)
-        self.mapping.start("phone", time.monotonic(), mode="auto")
+        self.mapping.start("phone", time.monotonic())
         key = self.mapping.key
         self.drive.clear_session()
         self.mapping.tick(time.monotonic())
@@ -311,155 +222,16 @@ class MappingTests(unittest.TestCase):
         self.drive.dispatch(status)
         self.assertNotEqual(self.drive.odom_frame, original)
 
-    def test_closed_room_finishes_then_open_door_adds_floor_to_same_draft(self):
-        self.mapping.stop("preview", "")
-        self.mapping.save(self.mapping.key, "初始")
-        def scan(door_open):
-            ranges = []
-            for i in range(180):
-                angle = math.radians(i*2)
-                dx, dy = math.cos(angle), math.sin(angle)
-                walls = [1000 / max(abs(dx), 1e-8), 1000 / max(abs(dy), 1e-8)]
-                if door_open and dx > 0 and abs(1000*dy/dx) < 420:
-                    walls[0] = 1800/dx
-                ranges.append(round(min(walls)))
-            self.lidar.publish(front=ranges[0], right=ranges[45], rear=ranges[90],
-                               left=ranges[135], ranges_mm=ranges)
-        scan(False)
-        self.mapping.start("phone", self.now, mode="auto")
-        key = self.mapping.key
-        self.drive.operator_ready = True
-        for _ in range(120):
-            scan(False)
-            self.mapping.tick(self.now)
-            if self.mapping.phase == "paused":
-                break
-        self.assertEqual(self.mapping.phase, "paused")
-        self.assertNotIn((30, 0), self.mapping.grid.cells)
-        scan(True)
-        self.mapping.start("phone", self.now, resume=True)
-        self.assertEqual(self.mapping.key, key)
-        self.assertLess(self.mapping.grid.cells[30, 0], 0)
-
-    def test_auto_motion_requires_live_front_clearance_and_a_connected_operator(self):
-        self.mapping.stop("preview", "")
-        self.mapping.save(self.mapping.key, "初始")
-        ranges = [1000]*180
-        ranges[15:40] = [3500]*25
-        self.lidar.publish(front=1000, right=1000, rear=1000, left=1000, ranges_mm=ranges)
-        self.mapping.start("phone", self.now, mode="auto")
-        self.drive.operator_ready = True
-        self.mapping.explorer.path = deque([(5, 0)])
-        for _ in range(200):
-            self.mapping.tick(self.now)
-            if self.drive.hold:
-                break
-        self.assertEqual(self.drive.hold, ("phone", "forward"))
-        self.drive.odom = None
-        self.mapping.tick(self.now)
-        self.assertEqual(self.mapping.reason, "定位丢失")
-        self.assertIsNone(self.drive.hold)
-        self.drive.odom = (0, 0, 0)
-        self.mapping.start("phone", self.now, resume=True)
-        self.assertEqual(self.mapping.mode, "auto")
-        self.mapping.tick(self.now + .7)
-        self.assertEqual(self.mapping.reason, "控制连接中断")
-        self.assertIsNone(self.drive.operator)
-        ranges[:46] = [0]*46
-        ranges[-45:] = [0]*45
-        self.lidar.publish(front=1000, right=1000, rear=1000, left=1000, ranges_mm=ranges)
-        self.mapping.start("phone", self.now, resume=True)
-        self.drive.operator_ready = True
-        self.mapping.explorer.path = deque([(5, 0)])
-        for step in range(200):
-            now = self.now + step * .05
-            self.drive.odom_at = self.lidar.scan_started_at = self.lidar.sample_at = now
-            self.mapping.keep("phone", now)
-            self.mapping.tick(now)
-            self.assertNotEqual(self.drive.hold, ("phone", "forward"))
-            if self.mapping.phase == "paused":
-                break
-        self.assertIn("前方持续缺少雷达测距", self.mapping.reason)
-        self.assertIsNone(self.drive.hold)
-
-    def simulate_course(self, walls, steps):
-        self.mapping.stop("preview", "")
-        self.mapping.save(self.mapping.key, "初始")
-        self.drive.calibrated = True
-        self.drive.manual_max = 150
-        self.drive.track_mm = 200
-        x = y = yaw = 0.
-        for step in range(steps):
-            now = self.now + step * .05
-            self.drive.odom = (x, y, yaw)
-            self.drive.odom_at = now
-            if step % 2 == 0:
-                ranges = room_scan(x, y, yaw, walls)
-                self.lidar.publish(front=ranges[0], right=ranges[45], rear=ranges[90],
-                                   left=ranges[135], ranges_mm=ranges)
-                self.lidar.scan_started_at = self.lidar.sample_at = now
-            if step == 0:
-                self.mapping.start("phone", now, mode="auto")
-                self.drive.operator_ready = True
-            self.mapping.keep("phone", now)
-            self.mapping.tick(now)
-            yield step, x, y
-            if self.mapping.phase != "running":
-                return
-            if self.drive.hold:
-                left = self.drive.command["left_mm_s"]
-                right = self.drive.command["right_mm_s"]
-                angle = (right-left)*.05/self.drive.track_mm
-                distance = (left+right)*.025
-                x += distance * math.cos(yaw+angle/2)
-                y += distance * math.sin(yaw+angle/2)
-                yaw += angle
-
-    def test_autonomous_rover_sees_around_a_corner_and_waits_for_the_operator(self):
-        for step, x, _ in self.simulate_course(ROOM, 1600):
-            if step == 0:
-                self.assertNotIn((21, 45), self.mapping.grid.cells)
-        self.assertEqual(self.mapping.phase, "paused")
-        self.assertGreater(x, 0)
-        self.assertLess(self.mapping.grid.cells[21, 45], 0)
-        self.assertIsNone(self.drive.hold)
-
-    def test_house_exploration_outlines_all_three_rooms(self):
-        walls = {}
-        for room, segments in HOUSE_ROOMS.items():
-            walls[room] = {(edge//50, step//50) if axis == 0 else (step//50, edge//50)
-                           for axis, edge, low, high in segments for step in range(low, high+1, 100)
-                           # Cabinet occludes this part of the living room wall.
-                           if not (axis == 1 and edge == -1000 and 1200 <= step <= 2000)}
-        for step, _, _ in self.simulate_course(HOUSE, 2001):
-            if step % 20 == 0:
-                cells = self.mapping.grid.cells
-                def observed(x, y):
-                    return any(cells.get((x+dx, y+dy), 0) > 0
-                               for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)))
-                if all(sum(observed(x, y) for x, y in points) >= .9*len(points)
-                       for points in walls.values()):
-                    return
-        self.fail("Did not map 90% of each room's visible outline within 100 simulated seconds")
-
-    def test_resumed_exploration_maps_a_corridor_for_a_full_minute(self):
-        moving = False
-        stops = 0
-        for step, x, y in self.simulate_course(CORRIDOR, 1241):
-            if step == 0:
-                key = self.mapping.key
-                initial = len(self.mapping.grid.cells)
-                self.mapping.stop("paused", "已暂停")
-                self.mapping.start("phone", self.now, resume=True)
-                self.drive.operator_ready = True
-            self.assertEqual((self.mapping.phase, self.mapping.key), ("running", key))
-            if moving and not self.drive.hold:
-                stops += 1
-            moving = bool(self.drive.hold)
-        self.assertLess(stops, 10)
-        self.assertEqual(step, 1240)
-        self.assertGreater(math.hypot(x, y), 1500)
-        self.assertGreater(len(self.mapping.grid.cells), initial + 100)
+    def test_duplicate_encoder_timestamp_does_not_refresh_older_feedback(self):
+        status = dict(driver_online=True, boot_id=7, cal_revision=4, feedback_age_ms=30,
+                      wheel_odom=dict(t_ms=4000, x_mm=1, y_mm=2, yaw_rad=0, frame=1))
+        self.drive.session = 1
+        self.drive.dispatch(status, 10.)
+        self.drive.dispatch(status, 10.25)
+        self.assertAlmostEqual(self.drive.odom_at, 9.97)
+        status["wheel_odom"]["t_ms"] += 250
+        self.drive.dispatch(status, 10.4)
+        self.assertAlmostEqual(self.drive.odom_at, 10.37)
 
     def test_discard_only_releases_the_finished_draft(self):
         m = self.mapping
@@ -508,6 +280,7 @@ class MappingTests(unittest.TestCase):
         recovered.store = m.store
         recovered.restore()
         self.assertEqual((recovered.key, recovered.phase, recovered.owner), (key, "paused", None))
+        self.assertEqual(recovered.reason, "控制连接中断")
         recovered.start("phone", self.now, resume=True)
         recovered.stop("preview", "")
         recovered.save(key, "1")
@@ -547,7 +320,7 @@ class MappingTests(unittest.TestCase):
         yaw = .35
         start = room_scan(0, 0, yaw)
         observe_at((810, -415, yaw), start)
-        m.start("phone", self.now, mode="auto")
+        m.start("phone", self.now)
         key, home = m.key, m.grid.home
         self.assertEqual(home["pose"], (0, 0, yaw))
         for x in range(100, 801, 100):
@@ -563,7 +336,7 @@ class MappingTests(unittest.TestCase):
         # Carrying the rover back leaves encoder readings and the odometry frame unchanged.
         observe_at(self.drive.odom, start)
         m.start("phone", self.now, resume=True, at_home=True)
-        self.assertEqual((m.key, m.mode), (key, "auto"))
+        self.assertEqual(m.key, key)
         self.assertLess(math.hypot(*m.grid.pose[:2]), .2)
         self.assertAlmostEqual(m.grid.pose[2], yaw, places=2)
         m.stop("paused", "")
@@ -619,6 +392,39 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(store.entries(), [{"id":"second", "name":"二楼"}])
 
 class CheckpointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_late_scan_is_discarded_then_a_fresh_result_resumes_the_same_draft(self):
+        drive, lidar = Chassis(lambda *_: None), Lidar()
+        m = Mapping(drive, lidar, background_scans=True)
+        self.addCleanup(m.writer.shutdown)
+        with tempfile.TemporaryDirectory() as directory:
+            m.store = MapStore(directory)
+            now = time.monotonic()
+            drive.odom, drive.odom_at = (0, 0, 0), now
+            drive.online = drive.settled = True
+            ranges = room_scan(0, 0, 0)
+            lidar.publish(front=ranges[0], right=ranges[45], rear=ranges[90], left=ranges[135], ranges_mm=ranges)
+            m.start("phone", now)
+            drive.operator_ready = True
+            key, original = m.key, m.grid
+            drive.press("phone", "forward", DEFAULTS)
+            stale = Grid((400, 0, 0))
+            m.pending_scan = asyncio.get_running_loop().create_future()
+            m.pending_scan.set_result(stale)
+            m.scan_started = lidar.sample_at = now - .55
+            m.tick(now)
+            self.assertIs(m.grid, original)
+            self.assertIsNone(drive.hold)
+            self.assertIsNone(m.pending_scan)
+            self.assertTrue(m.reason)
+            lidar.sample_at = drive.odom_at = now + .1
+            m.tick(now + .1)
+            await m.pending_scan
+            m.tick(now + .2)
+            self.assertEqual((m.key, m.phase, m.reason), (key, "running", ""))
+            self.assertIsNone(drive.hold)
+            self.assertGreater(m.grid.revision, 0)
+            m.flush()
+
     async def test_slow_disk_does_not_hold_control_or_resurrect_discarded_draft(self):
         with tempfile.TemporaryDirectory() as directory:
             m = Mapping(Chassis(lambda *_: None), Lidar(), background_scans=True)

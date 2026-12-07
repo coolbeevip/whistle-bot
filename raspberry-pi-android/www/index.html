@@ -54,7 +54,6 @@
   <div class="map-columns">
     <section class="map-modes" aria-labelledby="modeTitle">
       <h2 id="modeTitle">新建地图</h2>
-      <button id="startAutoMap" class="mode-key" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="m12 12 7-7"/></svg>自动探索建图</button>
       <button id="startManualMap" class="mode-key" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>手动遥控建图</button>
       <button id="device" class="primary">设备</button>
       <p id="draftReason" role="status"></p>
@@ -71,13 +70,13 @@
   <header class="screen-head"><h1 id="mapTitle"></h1></header>
   <div class="map-display-tools">
     <div class="map-legend" aria-label="地图图例"><span>未知</span><span>空地</span><span>障碍</span></div>
+    <span id="mapScale" hidden></span>
     <button id="mapOverview" disabled>全图</button>
   </div>
   <div class="map-footer"><p id="mapReason" role="status"></p>
   <div id="mapActions">
-    <label id="mapSpeedControl" hidden>限速 <select id="mapSpeed" aria-label="建图限速">
-      <option value="100">10 cm/s</option><option value="120">12 cm/s</option><option value="150">15 cm/s</option>
-    </select></label>
+    <button id="goToPoint" class="primary" hidden>前往此处</button>
+    <button id="stopNavigation" hidden>停止导航</button>
     <button id="markPoint" hidden>标点</button>
     <button id="extendMap" hidden>从此图续建</button>
     <button id="continueMap" hidden>继续建图</button>

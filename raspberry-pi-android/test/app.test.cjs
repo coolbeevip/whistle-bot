@@ -142,7 +142,7 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   assert.equal(await page.getByRole("button", {name:"地图与巡检"}).count(), 0);
   await page.getByRole("button", {name:"地图", exact:true}).click();
   await page.getByRole("heading", {name:"地图", exact:true}).waitFor();
-  assert.ok(await page.getByRole("button", {name:"自动探索建图"}).isVisible());
+  assert.equal(await page.getByRole("button", {name:"自动探索建图"}).count(), 0);
   assert.ok(await page.getByRole("button", {name:"手动遥控建图"}).isVisible());
   assert.ok(await page.getByRole("heading", {name:"已保存地图"}).isVisible());
   for (const viewport of [{width:640,height:320}, {width:844,height:390}]) {
@@ -233,12 +233,17 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"全图",exact:true}).click();
   await assertMapFits();
   const initialScale = await page.evaluate(() => mapFrame().scale);
+  const gridSpacing = () => page.evaluate(() => parseFloat($("mapScale").style.getPropertyValue("--interval")) /
+    mapFrame().scale * renderedImage.cell_mm);
+  const initialGrid = await gridSpacing();
   const touch = await page.context().newCDPSession(page);
   const contacts = (type, points) => touch.send("Input.dispatchTouchEvent", {type,touchPoints:points});
   await contacts("touchStart", [{x:370,y:150,id:1},{x:450,y:150,id:2}]);
   await contacts("touchMove", [{x:330,y:150,id:1},{x:490,y:150,id:2}]);
   await contacts("touchEnd", []);
   assert.ok(await page.evaluate(() => mapFrame().scale) > initialScale * 1.7);
+  assert.ok(await gridSpacing() <= initialGrid);
+  assert.ok(await page.locator("#mapScale").isVisible());
   const pannedFrom = await page.evaluate(() => mapFrame().x);
   await page.mouse.move(420,150);
   await page.mouse.down();
@@ -249,6 +254,12 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.mouse.move(mapPad.x + mapPad.width/2, mapPad.y+10);
   await page.mouse.down();
   await control.waitForEvent("framereceived", {predicate:moving, timeout:2000});
+  await control.waitForEvent("framesent", {timeout:2000, predicate:({payload}) => {
+    const packet = JSON.parse(payload);
+    const prior = packets.at(-2);
+    return packet.op === "map_keep" && prior?.op === "hold" && prior.direction === "forward" &&
+      prior.ticket === packet.ticket;
+  }});
   await page.mouse.up();
   await menu("驾驶");
   await menu("地图");
@@ -291,6 +302,9 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("textbox",{name:"点位名称"}).fill("客厅门口");
   await page.getByRole("button",{name:"保存点位"}).click();
   await page.waitForFunction(() => renderedImage?.points?.some(p => p.name === "客厅门口"));
+  await page.mouse.click(...target);
+  await page.getByRole("button",{name:"前往客厅门口"}).click();
+  await page.waitForFunction(() => state.navigation?.phase === "arrived" && state.settled, null, {timeout:6000});
   await page.getByRole("button",{name:"从 Home 继续",exact:true}).click();
   await page.waitForFunction(() => state.mapping?.owner && !savedMap &&
     renderedImage?.points?.some(p => p.name === "客厅门口"));
@@ -315,21 +329,25 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
     await page.getByRole("heading", {name, exact:true}).waitFor();
     await menu("地图");
   }
-  await page.getByRole("button", {name:"自动探索建图"}).click();
-  await page.getByRole("heading", {name:"自动探索建图"}).waitFor();
-  assert.ok(await pad.isHidden());
-  const speedCap = page.getByRole("combobox", {name:"建图限速"});
-  assert.equal(await speedCap.inputValue(), "100");
-  for (const speed of [120, 150, 100]) {
-    await speedCap.selectOption(String(speed));
-    await page.waitForFunction(limit => state.mapping?.speed_cap_mm_s === limit && state.mapping.owner, speed);
-  }
-  await control.waitForEvent("framereceived", {predicate:moving, timeout:5000});
+  await page.getByRole("button", {name:"手动遥控建图"}).click();
+  await page.getByRole("heading", {name:"手动遥控建图"}).waitFor();
+  await pad.waitFor();
+  assert.equal(await page.getByRole("combobox", {name:"建图限速"}).count(), 0);
+  assert.equal(await page.evaluate(() => {
+    const reason = $("mapReason"), original = reason.textContent;
+    reason.textContent = "";
+    const initial = mapFrame();
+    reason.textContent = "已停车，等待车轮里程计数据";
+    const waiting = mapFrame();
+    reason.textContent = original;
+    return initial.scale === waiting.scale && initial.y === waiting.y && initial.x === waiting.x;
+  }), true);
+  assert.equal(await page.evaluate(() => state.settled), true);
   await menu("驾驶");
   await menu("地图");
   await page.getByRole("button", {name:"继续建图"}).click();
   await page.getByRole("button", {name:"结束建图"}).click();
-  await page.getByRole("button", {name:"继续探索"}).waitFor();
+  await page.getByRole("button", {name:"继续建图"}).waitFor();
   await page.getByRole("button", {name:"保存地图"}).click();
   await page.getByRole("textbox", {name:"地图名称"}).fill("走廊");
   await page.getByRole("button", {name:"确认保存"}).click();
@@ -365,6 +383,23 @@ test("watch, reserve, steer without camera frames and navigate between maps and 
   await page.getByRole("button", {name:"一楼",exact:true}).waitFor({state:"hidden"});
   await page.getByRole("button", {name:"走廊",exact:true}).click();
   await page.getByRole("heading", {name:"走廊", exact:true}).waitFor();
+  // Use a real canvas click, the production WebSocket and the simulated differential drive.
+  await page.waitForFunction(() => savedMap?.image === renderedImage && !!raster);
+  await page.waitForFunction(() => state.map_position?.id === savedMap.id && state.map_position.pose &&
+    !state.drive_busy && !state.navigation.active);
+  const goTarget = await page.evaluate(() => {
+    const [x,y,yaw] = renderedImage.pose, gridX = Math.round(x+8*Math.cos(yaw)), gridY = Math.round(y+8*Math.sin(yaw));
+    const rect = mapCanvas.getBoundingClientRect(), frame = mapFrame();
+    return {x:gridX,y:gridY,px:rect.left+rect.width/2+(gridX-frame.x)*frame.scale,
+      py:rect.top+rect.height/2-(gridY-frame.y)*frame.scale};
+  });
+  await page.mouse.click(goTarget.px,goTarget.py);
+  await page.getByRole("button",{name:"前往此处"}).click();
+  await page.waitForFunction(() => state.navigation?.active && !state.settled);
+  await page.waitForFunction(() => state.navigation?.phase === "arrived" && state.settled, null, {timeout:10000});
+  const nav = await page.evaluate(() => state.navigation);
+  assert.deepEqual(nav.target,[goTarget.x,goTarget.y]);
+  assert.ok(Math.hypot(nav.pose[0]-goTarget.x,nav.pose[1]-goTarget.y) <= 1.6);
   const legacy = await browser.newPage({viewport:{width:792,height:363}});
   await legacy.routeWebSocket("**/control", socket => {
     const server = socket.connectToServer();

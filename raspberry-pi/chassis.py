@@ -46,7 +46,9 @@ class Chassis:
         self.boot_id = None
         self.odom = self.odom_frame = None
         self.odom_at = 0
+        self.odom_sample = None
         self.last_stop_reason = None
+        self.operator_fault = None
         self.min_ticks, self.max_ticks = 150, 9000
         self.calibrated = False
         self.manual_max = 0
@@ -85,12 +87,6 @@ class Chassis:
         speed = min(speed, self.speed_limit)
         acceleration = settings["acceleration"]
         if self.calibrated:
-            bias = settings.get("wheel_bias", 0) if direction == "forward" else 0
-            if bias:
-                # Keep the outer wheel within the requested speed limit while
-                # preserving the planned curvature.
-                speed /= 1 + abs(bias)
-                left, right = 1-bias, 1+bias
             return dict(op="drive", left_mm_s=round(left * speed), right_mm_s=round(right * speed),
                         acceleration=acceleration)
         ticks = max(self.min_ticks, min(self.max_ticks, round(speed / MM_PER_TICK)))
@@ -101,6 +97,7 @@ class Chassis:
         if not self.online or not self.settled or self.operator or self.hold or self.lease:
             return "底盘未就绪或已被占用"
         self.operator = client
+        self.operator_fault = None
         self.operator_ready = False
         self.renew(client)
         self.wake.set()
@@ -168,10 +165,8 @@ class Chassis:
             return {"ok": True}
         return reply if status.get("ok") else status
 
-    def keep(self, client, direction, settings=None):
+    def keep(self, client, direction):
         if self.hold == (client, direction) and time.monotonic() < self.deadline:
-            if settings is not None:
-                self.command = self.motion_command(direction, settings)
             self.deadline = time.monotonic() + .28
 
     def release(self, client):
@@ -192,6 +187,7 @@ class Chassis:
             self.wake.set()
 
     def receive(self, data):
+        received_at = time.monotonic()
         self.buffer.extend(data)
         while b"\n" in self.buffer:
             raw, _, self.buffer = self.buffer.partition(b"\n")
@@ -203,11 +199,14 @@ class Chassis:
                     logger.warning("ESP32 serial: %s", marker[0].decode("ascii"))
                 continue
             if isinstance(msg, dict):
-                self.dispatch(msg)
+                # The encoder timestamp predates transmission of the JSON frame
+                # over the 115200-baud 8N1 UART, including any following bytes.
+                wire_seconds = (len(raw) + 1 + len(self.buffer)) * 10 / 115200
+                self.dispatch(msg, received_at - wire_seconds)
         if len(self.buffer) > 16384:
             self.buffer.clear()
 
-    def dispatch(self, msg):
+    def dispatch(self, msg, frame_started_at=None):
         boot_id = msg.get("boot_id")
         if type(boot_id) is int and boot_id != self.boot_id:
             logger.warning("ESP32 boot_id=%s previous=%s", boot_id, self.boot_id)
@@ -217,9 +216,11 @@ class Chassis:
             self.imu_at = 0
             self.last_stop_reason = None
         reason = msg.get("reason")
+        if reason == "wheel_stalled" and self.operator_ready and self.lease:
+            self.operator_fault = "车轮堵转，已停车。请检查轮胎是否受阻后继续建图"
         if isinstance(reason, str) and reason != self.last_stop_reason:
             self.last_stop_reason = reason
-            if reason in ("timeout", "deadline", "feedback_lost", "disconnect", "imu_lost"):
+            if reason in ("timeout", "deadline", "feedback_lost", "disconnect", "imu_lost", "wheel_stalled"):
                 logger.warning("ESP32 stop=%s boot_id=%s", reason, self.boot_id)
         if msg.get("event") == "control_window" and msg["lease"] == self.lease:
             self.window = msg["window"]
@@ -259,7 +260,6 @@ class Chassis:
             values = tuple(odom.get(k) for k in ("x_mm", "y_mm", "yaw_rad"))
             if all(type(v) in (float, int) and math.isfinite(v) for v in values):
                 self.odom = values
-                self.odom_at = self.last_state - max(0, msg.get("feedback_age_ms", 0)) / 1000
                 frame = odom.get("frame")
                 revision = msg.get("cal_revision")
                 if type(frame) is int and type(boot_id) is int and type(revision) is int:
@@ -267,6 +267,12 @@ class Chassis:
                 else:
                     # Older controllers cannot prove the origin survived a new handshake.
                     self.odom_frame = ("session", self.session, self.boot_id, revision)
+                stamp = odom.get("t_ms")
+                sample = self.odom_frame, stamp
+                if type(stamp) is not int or sample != self.odom_sample:
+                    origin = self.last_state if frame_started_at is None else frame_started_at
+                    self.odom_at = origin - max(0, msg.get("feedback_age_ms", 0)) / 1000
+                    self.odom_sample = sample
             else:
                 self.odom = None
         future = self.pending.get(msg.get("id"))
