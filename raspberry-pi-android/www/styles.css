@@ -79,6 +79,12 @@ dialog h2 {overflow-wrap:anywhere}
 #connectStatus:empty {display:none}
 #deviceDiscovery {margin-top:12px}
 #deviceDiscovery h3 {font-size:13px;color:var(--muted);margin-top:12px}
+.guard-setting {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;border-top:1px solid var(--line);color:var(--ink);font-size:16px}
+#collisionGuard {appearance:none;width:42px;min-height:24px;height:24px;padding:2px;background:var(--line);border:0;border-radius:12px;cursor:pointer}
+#collisionGuard::before {content:"";display:block;width:20px;height:20px;background:var(--ink);border-radius:50%}
+#collisionGuard:checked {background:var(--blue)}
+#collisionGuard:checked::before {transform:translateX(18px);background:var(--paper)}
+#collisionGuard:disabled {opacity:.55}
 #deviceDiscovery :is(#results,#saved) button {text-align:left;overflow-wrap:anywhere}
 #deviceDiscovery :is(#results,#saved):empty {display:none}
 #devicePage button:focus-visible {background:#38576e;outline:none}
@@ -117,20 +123,30 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
 .hud-title {flex:1;min-width:0}
 .hud-title small {color:#eef6ff}
 .hud-title h1 {font-size:20px;line-height:1.15;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sensor-tools {display:flex;align-items:center;flex:none}
-.sensor-tools .sensor-icon {width:30px;height:44px}
+.sensor-tools {display:flex;align-items:center;flex:none;width:max-content;padding:0 4px}
 #roverBattery {
   display:flex;align-items:center;height:44px;padding:0 4px;
   color:#a59c9c;
 }
 #roverBattery[data-known="true"] {color:#00ff11}
-.sensor-icon {border:0;position:relative;display:grid;place-items:center;padding:0;color:#e2f0fb;background:transparent;list-style:none}
-.sensor-icon::-webkit-details-marker {display:none}
-.sensor-icon svg {width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-#roverBattery svg,.sensor-icon img {width:22px;height:22px}
-.sensor-icon img {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
-.sensor-icon[data-connected=false] .sensor-on,.sensor-icon[data-connected=true] .sensor-off {display:none}
-#radar {position:relative}
+.sensor-label {
+  display:grid;place-items:center;min-width:44px;min-height:44px;padding:0 5px;border:0;border-radius:6px;
+  font-family:inherit;font-size:13px;font-weight:600;line-height:1.2;
+  color:#aebcc7;background:transparent;list-style:none;cursor:pointer;
+}
+.sensor-label::-webkit-details-marker {display:none}
+.sensor-label[data-tone=ok] {color:#92e8b5}
+.sensor-label[data-tone=warning] {color:#ffd080}
+.sensor-label[data-tone=error] {color:#ff9d98}
+.hud-top .sensor-label {text-shadow:0 1px 2px #000}
+.hud-top #roverBattery svg {filter:drop-shadow(0 1px 1px #000)}
+.sensor-label:focus-visible,.sensor-label:active,.sensor-label:enabled:active {
+  outline:0;background:transparent;filter:brightness(.8);
+}
+#radar,#imuDetails {position:relative}
+.imu-panel dl {font-variant-numeric:tabular-nums}
+.imu-panel dt {margin-top:6px;color:var(--muted)}
+.sensor-tools .imu-panel {width:max-content;min-width:150px}
 #lidarScan,#swapView,#livePage.radar-main #driveCamera {
   position:absolute;top:max(12px,env(safe-area-inset-top));right:var(--inset-x);
   width:var(--scan-size);height:var(--scan-size);border-radius:12px;
@@ -270,6 +286,8 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
   padding-left:10px;border-radius:10px;background:var(--hud);
 }
 .map-legend {display:flex;gap:8px;font-size:12px;color:var(--ink)}
+#mapScale {display:grid;justify-items:center;gap:2px;white-space:nowrap;font-size:11px}
+#mapScale::after {content:"";box-sizing:border-box;width:var(--interval);height:4px;border:1px solid currentColor;border-top:0}
 #mapOverview {min-width:52px;background:transparent;border:0;border-left:1px solid var(--line);border-radius:0 10px 10px 0;padding:4px 10px}
 .map-legend span {display:flex;align-items:center;gap:5px;white-space:nowrap}
 .map-legend span::before {content:"";width:10px;height:10px;border:1px solid #8193a0;border-radius:2px;background:#a6a6a6}
@@ -279,6 +297,7 @@ body:has(#menu[open]) #exitDrive {visibility:hidden}
   bottom:var(--inset-y);right:var(--inset-x);display:grid;justify-items:end;gap:5px;
   max-width:60%;pointer-events:none;
 }
+#mapReason {position:absolute;bottom:calc(100% + 5px);right:0;width:max-content;max-width:min(72vw,42em);margin:0}
 #mapReason:empty {display:none}
 #mapReason:not(:empty) {padding:4px 9px;border-radius:7px;background:var(--hud);font-size:13px;overflow-wrap:anywhere}
 #mapActions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;pointer-events:auto}

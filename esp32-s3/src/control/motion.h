@@ -118,7 +118,7 @@ struct Goal {
 struct WheelOdometry {
     double x = 0, y = 0, heading = 0;
     int64_t previous[2]{};
-    uint32_t revision = 0, stamp = 0;
+    uint32_t revision = 0, stamp = 0, frame = 0;
     bool valid = false;
     void update(const Calibration &cal, const Feedback &f) {
         if (!cal.ready() || !f.valid) {
@@ -136,6 +136,7 @@ struct WheelOdometry {
         stamp = f.last;
         revision = cal.revision;
         if (reset) {
+            ++frame;
             x = y = heading = 0;
             return;
         }

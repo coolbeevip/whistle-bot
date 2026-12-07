@@ -14,6 +14,7 @@ GEARS = {"gear1": 200, "gear2": 400, "gear3": 600, "gear4": 800}
 
 def validate_setting(key, value):
     valid = (((key == "speed_mm_s" or key in GEARS) and type(value) is int and 1 <= value <= 10000)
+             or (key == "collision_guard" and type(value) is bool)
              or (key == "gear" and value in GEARS)
              or (key == "turn" and isinstance(value, str) and value in TURN_MM_S)
              or (key == "acceleration" and value in ("smooth", "responsive")))
@@ -22,7 +23,7 @@ def validate_setting(key, value):
 
 
 def load_settings():
-    settings = {**DEFAULTS, **GEARS, "gear": "gear1"}
+    settings = {**DEFAULTS, **GEARS, "gear": "gear1", "collision_guard": True}
     if PREFERENCES.exists():
         try:
             values = json.loads(PREFERENCES.read_text())

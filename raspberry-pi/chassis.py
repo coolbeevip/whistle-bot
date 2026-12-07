@@ -46,10 +46,13 @@ class Chassis:
         self.boot_id = None
         self.odom = self.odom_frame = None
         self.odom_at = 0
+        self.odom_sample = None
         self.last_stop_reason = None
+        self.operator_fault = None
         self.min_ticks, self.max_ticks = 150, 9000
         self.calibrated = False
         self.manual_max = 0
+        self.track_mm = 0
         self.precision_ops = set()
         self.angle_ready = False
         self.distance_action_ready = False
@@ -66,6 +69,8 @@ class Chassis:
         self.operator_deadline = 0
         self.deadline = 0
         self.battery_percent = None
+        self.imu = None
+        self.imu_at = 0
         self.last_state = 0
         self.settled = False
         self.wake = asyncio.Event()
@@ -82,7 +87,7 @@ class Chassis:
         speed = min(speed, self.speed_limit)
         acceleration = settings["acceleration"]
         if self.calibrated:
-            return dict(op="drive", left_mm_s=left * speed, right_mm_s=right * speed,
+            return dict(op="drive", left_mm_s=round(left * speed), right_mm_s=round(right * speed),
                         acceleration=acceleration)
         ticks = max(self.min_ticks, min(self.max_ticks, round(speed / MM_PER_TICK)))
         return dict(op="drive_low", left_dir=left, right_dir=right, ticks_s=ticks,
@@ -92,6 +97,7 @@ class Chassis:
         if not self.online or not self.settled or self.operator or self.hold or self.lease:
             return "底盘未就绪或已被占用"
         self.operator = client
+        self.operator_fault = None
         self.operator_ready = False
         self.renew(client)
         self.wake.set()
@@ -181,6 +187,7 @@ class Chassis:
             self.wake.set()
 
     def receive(self, data):
+        received_at = time.monotonic()
         self.buffer.extend(data)
         while b"\n" in self.buffer:
             raw, _, self.buffer = self.buffer.partition(b"\n")
@@ -192,21 +199,28 @@ class Chassis:
                     logger.warning("ESP32 serial: %s", marker[0].decode("ascii"))
                 continue
             if isinstance(msg, dict):
-                self.dispatch(msg)
+                # The encoder timestamp predates transmission of the JSON frame
+                # over the 115200-baud 8N1 UART, including any following bytes.
+                wire_seconds = (len(raw) + 1 + len(self.buffer)) * 10 / 115200
+                self.dispatch(msg, received_at - wire_seconds)
         if len(self.buffer) > 16384:
             self.buffer.clear()
 
-    def dispatch(self, msg):
+    def dispatch(self, msg, frame_started_at=None):
         boot_id = msg.get("boot_id")
         if type(boot_id) is int and boot_id != self.boot_id:
             logger.warning("ESP32 boot_id=%s previous=%s", boot_id, self.boot_id)
             self.boot_id = boot_id
             self.odom = None
+            self.imu = None
+            self.imu_at = 0
             self.last_stop_reason = None
         reason = msg.get("reason")
+        if reason == "wheel_stalled" and self.operator_ready and self.lease:
+            self.operator_fault = "车轮堵转，已停车。请检查轮胎是否受阻后继续建图"
         if isinstance(reason, str) and reason != self.last_stop_reason:
             self.last_stop_reason = reason
-            if reason in ("timeout", "deadline", "feedback_lost", "disconnect", "imu_lost"):
+            if reason in ("timeout", "deadline", "feedback_lost", "disconnect", "imu_lost", "wheel_stalled"):
                 logger.warning("ESP32 stop=%s boot_id=%s", reason, self.boot_id)
         if msg.get("event") == "control_window" and msg["lease"] == self.lease:
             self.window = msg["window"]
@@ -218,6 +232,10 @@ class Chassis:
             if "manual_max_mm_s" in msg:
                 self.manual_max = int(msg["manual_max_mm_s"])
                 self.calibrated = bool(msg.get("distance_ready")) and self.manual_max > 0
+            calibration = msg.get("calibration")
+            if isinstance(calibration, dict):
+                track = calibration.get("track_mm")
+                self.track_mm = track if type(track) in (float, int) and 20 < track < 1500 else 0
             self.angle_ready = bool(msg.get("precision_ready", msg.get("calibrated")))
             self.distance_action_ready = bool(msg.get("precision_ready", self.calibrated))
             self.settled = bool(msg.get("settled"))
@@ -226,17 +244,51 @@ class Chassis:
             self.battery_percent = (percent if msg.get("battery_valid") is True and
                                     type(percent) is int and 0 <= percent <= 100 else None)
             self.last_state = time.monotonic()
+            sample = msg.get("imu")
+            if (isinstance(sample, dict) and type(sample.get("t_ms")) is int
+                    and all(isinstance(sample.get(axis), list) and len(sample[axis]) == 3
+                            and all(type(v) in (int, float) and math.isfinite(v) for v in sample[axis])
+                            for axis in ("accel_g", "gyro_dps"))):
+                if self.imu is None or self.imu["t_ms"] != sample["t_ms"]:
+                    self.imu_at = self.last_state
+                self.imu = {**sample, "status": "ready" if msg.get("yaw_ready") else "calibrating"}
+            else:
+                self.imu = None
+            if not self.lease and (self.operator or self.hold):
+                self.wake.set()
             odom = msg.get("wheel_odom") or {}
             values = tuple(odom.get(k) for k in ("x_mm", "y_mm", "yaw_rad"))
             if all(type(v) in (float, int) and math.isfinite(v) for v in values):
                 self.odom = values
-                self.odom_at = self.last_state - max(0, msg.get("feedback_age_ms", 0)) / 1000
-                self.odom_frame = self.session, self.boot_id, msg.get("cal_revision")
+                frame = odom.get("frame")
+                revision = msg.get("cal_revision")
+                if type(frame) is int and type(boot_id) is int and type(revision) is int:
+                    self.odom_frame = ("odom", boot_id, revision, frame)
+                else:
+                    # Older controllers cannot prove the origin survived a new handshake.
+                    self.odom_frame = ("session", self.session, self.boot_id, revision)
+                stamp = odom.get("t_ms")
+                sample = self.odom_frame, stamp
+                if type(stamp) is not int or sample != self.odom_sample:
+                    origin = self.last_state if frame_started_at is None else frame_started_at
+                    self.odom_at = origin - max(0, msg.get("feedback_age_ms", 0)) / 1000
+                    self.odom_sample = sample
             else:
                 self.odom = None
         future = self.pending.get(msg.get("id"))
         if future and not future.done():
             future.set_result(msg)
+
+    def imu_snapshot(self, now):
+        if not self.session or self.port_failed:
+            return {"status": "unknown"}
+        if now - self.last_state > 2:
+            return {"status": "stale"}
+        if self.imu is None:
+            return {"status": "unavailable"}
+        if now - self.imu_at > 1:
+            return {"status": "stale"}
+        return self.imu
 
     def send_request(self, op, **fields):
         if self.port_failed:
@@ -305,6 +357,12 @@ class Chassis:
         if "drive_low" not in hello.get("capabilities", []):
             raise ValueError("Unsupported controller")
         self.precision_ops = set(hello.get("capabilities", []))
+        # Streaming lets the controller prioritize window events and omit a telemetry
+        # frame under TX pressure. A solicited full status reply cannot be omitted.
+        streaming = False
+        if {"encoders", "wheel_odom"} <= self.precision_ops:
+            streaming = (await self.call("subscribe", topic="encoders", hz=4)).get("ok")
+        stream_supported = streaming
         self.min_ticks = int(hello.get("basic_ticks_min", 150))
         self.max_ticks = int(hello.get("basic_ticks_max", 9000))
         self.last_state = time.monotonic()
@@ -334,7 +392,24 @@ class Chassis:
                 self.lease = self.window = 0
                 lease_holder = lease_mode = None
                 continue  # Recheck the input and its deadline after awaiting the device.
+            if not self.lease and stream_supported and streaming != (mode != "precision"):
+                # Precision actions already request their own full, keyed status.
+                streaming = mode != "precision"
+                reply = await self.call("subscribe", topic="encoders", hz=4 if streaming else 0)
+                if not reply.get("ok"):
+                    raise SessionLost("encoder subscription rejected")
+                continue
             if holder and not self.lease:
+                # Wait until the full streamed frame has drained from the narrow
+                # UART before asking for a lease and its first control window.
+                if streaming and time.monotonic() - self.last_state > .06:
+                    if time.monotonic() - self.last_state > .45:
+                        raise SessionLost("no fresh telemetry before claim")
+                    try:
+                        await asyncio.wait_for(self.wake.wait(), .05)
+                    except asyncio.TimeoutError:
+                        pass
+                    continue
                 reply = await self.call("claim", **{mode: True})
                 if reply.get("ok"):
                     self.lease, self.window = reply["lease"], reply["window"]
@@ -370,7 +445,7 @@ class Chassis:
             # a new drive window or neutral command waiting for telemetry.
             if "wheel_odom" in self.precision_ops and lease_mode != "precision":
                 now = time.monotonic()
-                if now - self.last_state > .08 and now - last_status_request > .22:
+                if not streaming and now - self.last_state > .08 and now - last_status_request > .22:
                     self.send_request("status")
                     last_status_request = now
                 if now - self.last_state > 1.5:
@@ -391,6 +466,9 @@ class Chassis:
         self.hold = self.command = self.operator = self.acknowledged = None
         self.operator_ready = self.online = self.calibrated = self.settled = False
         self.battery_percent = None
+        self.imu = None
+        self.imu_at = 0
+        self.track_mm = 0
         self.buffer.clear()
         self.odom = None
         self.session = self.lease = self.window = 0

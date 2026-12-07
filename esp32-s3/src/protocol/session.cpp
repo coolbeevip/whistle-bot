@@ -80,6 +80,7 @@ void describe(JsonDocument &d, const Snapshot &s, uint32_t sid) {
     d["right_pwm"] = s.pwm[1];
     if (s.odom.valid && s.feedback.fresh(now)) {
         auto o = d["wheel_odom"].to<JsonObject>();
+        o["frame"] = s.odom.frame;
         o["t_ms"] = s.odom.stamp;
         o["x_mm"] = s.odom.x;
         o["y_mm"] = s.odom.y;

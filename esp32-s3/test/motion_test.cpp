@@ -153,15 +153,19 @@ int main() {
     geom.track = 100;
     geom.checks = 3;
     pose.update(geom, fb);
+    auto firstFrame = pose.frame;
     fb.update(1400, 550, 670);
     pose.update(geom, fb);
     assert(pose.valid && pose.x == 100 && pose.y == 0);
     fb.update(1450, 600, 720);
     pose.update(geom, fb);
-    assert(pose.heading == 1 && pose.x == 100);
+    assert(pose.heading == 1 && pose.x == 100 && pose.frame == firstFrame);
     ++geom.revision;
     pose.update(geom, fb);
-    assert(pose.x == 0 && pose.heading == 0);
+    assert(pose.x == 0 && pose.heading == 0 && pose.frame == firstFrame + 1);
+    pose.valid = false;
+    pose.update(geom, fb);
+    assert(pose.frame == firstFrame + 2);
     LidarState lidar;
     assert(lidar.permits(20, 20, 100)); // optional on this chassis
     lidar.required = true;
